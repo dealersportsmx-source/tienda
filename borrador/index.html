@@ -1025,11 +1025,25 @@ function cuadritoYla(p,c){
   // a veces YoungLA no tiene cuadrito y pone un nombre que no es color ("kakashivskakuzu"): entonces, un acercamiento a la foto de ese color
   return /^[#a-z0-9(),.\s%-]+$/i.test(v)&&(!window.CSS||CSS.supports('color',v))?'background:'+v:fondoSwatch(c);
 }
+/* DFYNE sin tono guardado en colores.json (prenda recién subida): el tono se saca de su foto aquí mismo, en el aparato
+   del cliente, y el cuadrito se pinta en cuanto está listo. Así una prenda negra nunca sale gris porque su "color" sea
+   el nombre de la colección (ej. "Crimson"). Mientras tanto se usa el color del nombre. */
+const TONO_DF_PEND=new Set();
+const idDf=(p,c)=>((/\/products\/([^/?#]+)/.exec(c.link||p.link||'')||[])[1]||'')+'|'+String(c.nombre||'').toLowerCase().trim();
+function tonoDeFoto(src){ return new Promise(ok=>{ const im=new Image(); im.onload=()=>{ try{ const W=120,H=Math.max(1,Math.round(120*im.naturalHeight/im.naturalWidth)), cv=document.createElement('canvas'); cv.width=W; cv.height=H; const x=cv.getContext('2d'); x.drawImage(im,0,0,W,H);
+  const d=x.getImageData(0,0,W,H).data, px=(X,Y)=>{ const i=(Y*W+X)*4; return [d[i],d[i+1],d[i+2]]; }, cs=[px(2,2),px(W-3,2),px(2,H>>1),px(W-3,H>>1)], bg=[0,1,2].map(k=>cs.reduce((s,q)=>s+q[k],0)/4), v=[];
+  for(let Y=Math.floor(H*.33);Y<H*.62;Y+=2) for(let X=Math.floor(W*.32);X<W*.68;X+=2){ const q=px(X,Y); if(Math.hypot(q[0]-bg[0],q[1]-bg[1],q[2]-bg[2])>40) v.push(q); }
+  if(v.length<20) return ok(''); v.sort((a,b)=>(a[0]+a[1]+a[2])-(b[0]+b[1]+b[2])); const m=v.slice(Math.floor(v.length*.2),Math.ceil(v.length*.8));
+  ok('#'+[0,1,2].map(k=>Math.round(m.reduce((s,q)=>s+q[k],0)/m.length).toString(16).padStart(2,'0')).join('')); }catch(e){ ok(''); } }; im.onerror=()=>ok(''); im.src=src; }); }
+function fondoDf(p,c){ const t=tonoDf(p,c); if(t) return 'background:'+t; const id=idDf(p,c), f=(c.fotos||[])[0];
+  if(f&&!TONO_DF_PEND.has(id)){ TONO_DF_PEND.add(id); tonoDeFoto(f).then(t2=>{ if(!t2) return; const [h,k]=[id.slice(0,id.indexOf('|')),id.slice(id.indexOf('|')+1)]; if(h) (CUADRITOS[h]=CUADRITOS[h]||{})[k]=t2;
+    document.querySelectorAll('i[data-dft]').forEach(i=>{ if(i.dataset.dft===id) i.style.background=t2; }); }); }
+  return 'background:'+colorDe(c.nombre)+'" data-dft="'+esc(id); }
 function swatchesHTML(p){
   const disp=(p.colores||[]).filter(c=>c.nombre), agot=(p.coloresAgot||[]).filter(c=>c.nombre), todos=disp.concat(agot), yla=esYla(p), gym=esGym(p), df=esDf(p);
   if(!todos.length||(todos.length===1&&!agot.length&&!df)) return ''; // en DFYNE también sale el cuadrito si solo hay un color
   return '<div class="sws'+(yla||gym||df?' yla':'')+'" aria-label="Colores">'+todos.slice(0,5).map((c,i)=>{ const ag=i>=disp.length;
-    return '<button type="button" class="sw'+(i===0?' on':'')+(ag?' agot':'')+'" data-sw="'+esc(c.k)+'" aria-label="'+esc(c.nombre)+(ag?' (agotado)':'')+'"'+(ag?' aria-disabled="true"':'')+' title="'+esc(c.nombre)+(ag?' · agotado':'')+'"><i style="'+(yla?(cuadritoYla(p,c)||'background:'+colorDe(c.nombre)):gym?'background:'+(tonoGym(c.nombre)||colorDe(c.nombre)):df?'background:'+(tonoDf(p,c)||colorDe(c.nombre)):fondoSwatch(c))+'"></i></button>'; }).join('')+
+    return '<button type="button" class="sw'+(i===0?' on':'')+(ag?' agot':'')+'" data-sw="'+esc(c.k)+'" aria-label="'+esc(c.nombre)+(ag?' (agotado)':'')+'"'+(ag?' aria-disabled="true"':'')+' title="'+esc(c.nombre)+(ag?' · agotado':'')+'"><i style="'+(yla?(cuadritoYla(p,c)||'background:'+colorDe(c.nombre)):gym?'background:'+(tonoGym(c.nombre)||colorDe(c.nombre)):df?fondoDf(p,c):fondoSwatch(c))+'"></i></button>'; }).join('')+
     (todos.length>5?'<button type="button" class="sw mas" aria-label="Ver los '+todos.length+' colores">+'+(todos.length-5)+'</button>':'')+'</div>';
 }
 // bolitas: el color sale del nombre (Black, Negro, Heather Grey…); si no se reconoce, gris claro
