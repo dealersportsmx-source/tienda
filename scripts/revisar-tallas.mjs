@@ -194,7 +194,11 @@ for (const f of ARCHIVOS) {
       const quien = `${p.nombre}${c.nombre ? ' (' + c.nombre + ')' : ''}`;
       const t = await tallasDeLink(c.link, c.nombre);
       if (!t) { console.log(`· ${f} · ${quien}: no pude leer la página de la marca`); continue; }
-      const hay = t.filter(x => x.ok).map(x => x.t);
+      // Preventa con fecha que todavía no llega (ej. restock de Gymshark el 14 dic): en la marca sale agotado porque aún no abre,
+      // así que NO se esconde; se ofrecen todas sus tallas hasta 3 horas después del drop (hora de Monterrey) y luego se revisa normal.
+      const drop = p.estado === 'early' && p.dropFecha ? Date.parse(String(p.dropFecha).slice(0, 16) + ':00-06:00') : NaN;
+      const antesDelDrop = drop > 0 && Date.now() < drop + 3 * 3600e3;
+      const hay = antesDelDrop ? t.map(x => x.t) : t.filter(x => x.ok).map(x => x.t);
       const antes = Object.keys(c.tallas || {});
       const nuevo = {}; hay.forEach(x => { nuevo[x] = (c.tallas || {})[x] || 0; });
       const agotado = !hay.length;
