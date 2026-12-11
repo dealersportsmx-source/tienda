@@ -188,6 +188,12 @@ for (const f of ARCHIVOS) {
   let cambio = false;
   for (const p of d.productos || []) {
     if (!SOBRE_PEDIDO.includes(p.estado)) continue;
+    // Preventa que ya cerró (3 horas después del drop, hora de Monterrey): pasa a Sobre pedido para que siga saliendo en la tienda.
+    // (La tienda esconde las preventas cerradas; el Catálogo hace lo mismo al abrirlo, así "Publicar tienda" no la regresa.)
+    if (p.estado === 'early' && p.dropFecha) {
+      const fd = Date.parse(String(p.dropFecha).slice(0, 16) + ':00-06:00');
+      if (fd > 0 && Date.now() > fd + 3 * 3600e3) { p.estado = 'preventa'; p.dropFecha = ''; cambio = true; total++; console.log(`✓ ${f} · ${p.nombre}: la preventa ya cerró, pasa a Sobre pedido`); }
+    }
     if (soloGym && !/gymshark/i.test(p.marca || '')) continue;
     for (const c of p.colores || []) {
       if (!c.link) continue;
