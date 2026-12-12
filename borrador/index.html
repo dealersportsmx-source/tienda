@@ -849,6 +849,8 @@ function filtrar(sinTipo){
     const cmp=(a,b)=>ei(a,b)||rango(a)-rango(b)||(a.fijo&&b.fijo?(+a.orden||0)-(+b.orden||0):0)||grupo(a)-grupo(b)||fec(b)-fec(a);
     // sin pestaña marcada se ve todo: entrega inmediata primero, luego preventa y luego sobre pedido
     const g=p=>fEstado?0:p.estado==='disponible'?0:p.estado==='early'?1:2; r.sort((a,b)=>g(a)-g(b)||cmp(a,b)); }
+  // en "Todo" (sin Hombre/Mujer elegido): siempre primero lo de hombre y lo de mujer al final, en el mismo orden de arriba
+  if(!linea){ const mu=p=>p.linea==='mujer'?1:0; r.sort((a,b)=>mu(a)-mu(b)); }
   return r;
 }
 /* sobre pedido = todo lo que no es entrega inmediata; se aparta con el 30 % (redondeado a la decena) */
