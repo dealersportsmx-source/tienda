@@ -630,7 +630,7 @@ const TIENDA={
   // (en este orden salen en el menú y en la página de productos)
   chips:{
     hombre:['Compresión','Playeras','Tank tops','Shorts','Pants','Hoodies'],
-    mujer:['Leggings','Tops deportivos','Crop tops','Playeras','Shorts','Pants','Hoodies','Conjuntos']
+    mujer:['Leggings','Tops deportivos','Crop tops','Tank tops','Playeras','Bodysuits','Shorts','Pants','Hoodies','Chamarras','Conjuntos']
   },
   // líneas donde no tienes stock (todo es sobre pedido): ahí no salen los botones de Entrega inmediata
   soloPedido:['mujer'],
@@ -679,11 +679,19 @@ function tipoPorNombre(nombre,linea){
   const t=re=>re.test(s), mujer=linea!=='hombre';
   if(t(/\b(jugs?|bottles?|botellas?|termos?|tumblers?|shakers?|hats?|caps?|gorras?|snapbacks?|beanies?|socks?|calcetas?|calcetines|bags?|backpacks?|mochilas?|duffles?|straps?|keychains?|llaveros?|necklaces?|bracelets?|chains?|belts?|gloves?|guantes|towels?|toallas?|wallets?|briefs?|boxers?|underwear|calzones?|trusas?|bralettes?|thongs?|holdalls?|totes?|crossbody|headbands?|sweatbands?|wrist|crew singles?)\b/)) return 'Accesorios';
   if(t(/compression|compresion/)) return 'Compresión';
+  // mujer, tipos generales (como los agrupa YoungLA): rompers/vestidos van con Bodysuits, faldas con Shorts, chamarras aparte
+  if(mujer&&t(/\b(bodysuits?|rompers?|jumpsuits?|catsuits?|onesies?|unitards?|playsuits?|dress(es)?|vestidos?)\b/)) return 'Bodysuits';
+  if(mujer&&t(/\b(camis?|camisoles?)\b/)) return 'Tank tops';
+  if(mujer&&!t(/hoodies?|sudaderas?/)&&t(/\b(jackets?|windbreakers?|puffers?|coats?|vests?|bombers?|shackets?|chamarras?|chaquetas?|chalecos?)\b/)) return 'Chamarras';
+  if(mujer&&t(/\bbandeaus?\b/)) return 'Tops deportivos';
+  if(mujer&&t(/\b(flares?)\b/)) return 'Leggings';
+  if(mujer&&t(/\b(skirts?|skorts?|faldas?)\b/)) return 'Shorts';
   if(t(/\b(tanks?|sleeveless|stringers?|cut-?offs?)\b/)) return 'Tank tops';
   if(t(/hoodies?|zip-?ups?|\bzips?\b|quarter-?zips?|sweatshirts?|crewnecks?|\bcrews?\b|sudaderas?|jackets?|chamarras?|chaquetas?|windbreakers?|puffers?|pullovers?/)) return 'Hoodies';
   if(t(/leggings?/)) return 'Leggings';
   if(t(/\b(shorts?|jorts|bikers?)\b/)) return 'Shorts';
   if(t(/\b(pants?|joggers?|sweatpants|sweats|jeans?|trousers?|pantalon(es)?)\b/)) return 'Pants';
+  if(t(/\b(sweaters?|sueteres?|cardigans?)\b/)) return 'Hoodies';
   if(mujer&&t(/sports? bras?|\bbras?\b/)) return 'Tops deportivos';
   if(mujer&&t(/\bcrop/)) return 'Crop tops';
   if(mujer&&t(/\b(sets?|conjuntos?)\b/)) return 'Conjuntos';
@@ -1320,7 +1328,8 @@ function tallasFiltro(p){
 function pintarFiltros(){
   chips($('#fOrden'),[['menor','Menor a mayor precio'],['mayor','Mayor a menor precio']],orden,'o');
   // Tipo de prenda: solo los que tienen productos en lo que estás viendo (se pueden marcar varios)
-  const TIPOS_F=['Compresión','Playeras','Tank tops','Shorts','Pants','Hoodies'], guardados=[...fTipos]; fTipos.clear(); const sinTipo=filtrar(); guardados.forEach(t=>fTipos.add(t));
+  // los tipos de la línea elegida (en "Todo", los de hombre y mujer); solo salen los que tienen prendas
+  const TIPOS_F=linea?(TIENDA.chips[linea]||[]):[...new Set(TIENDA.chips.hombre.concat(TIENDA.chips.mujer))], guardados=[...fTipos]; fTipos.clear(); const sinTipo=filtrar(); guardados.forEach(t=>fTipos.add(t));
   const tiposHay=TIPOS_F.filter(t=>fTipos.has(t)||sinTipo.some(p=>enCat(p,t)));
   chips($('#fTipo'),tiposHay.map(t=>[t,t]),'','ti'); $('#fTipo').querySelectorAll('.chip').forEach(b=>b.classList.toggle('on',fTipos.has(b.dataset.ti))); $('#fTipoBox').hidden=!tiposHay.length;
   // solo las tallas que tienen productos en lo que estás viendo
