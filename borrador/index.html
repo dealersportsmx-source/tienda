@@ -1275,7 +1275,7 @@ function ir(g,desdeHistorial){
   fPre=''; fCol=''; fEstado=''; fPrecio=''; fTalla=''; fTipos.clear(); cat=''; vista=''; fMarca=''; linea='';
   // al entrar (menú, categorías o logos del inicio) sale "Sobre pedido" ya marcada; el cliente la cambia si quiere
   fEstado='pedido';
-  if(g.startsWith('m:')) fMarca=g.slice(2);                                    // Marcas › YoungLA (con pestañas Hombre / Mujer)
+  if(g.startsWith('m:')){ const i=g.indexOf('|'); fMarca=i>0?g.slice(2,i):g.slice(2); if(i>0) linea=g.slice(i+1); } // m:YoungLA|mujer = la marca ya en Mujer                                   // Marcas › YoungLA (con pestañas Hombre / Mujer)
   else if(g.startsWith('c:')){ const i=g.indexOf('|'); fMarca=g.slice(2,i); fCol=g.slice(i+1);
     if(P.some(p=>sinAcento(p.marca)===sinAcento(fMarca)&&sinAcento(colDe(p))===sinAcento(fCol)&&p.estado==='early')) fEstado='preventa'; } // colección en preventa (banner "Ver preventa")
   else if(g.startsWith('l:')){ const i=g.indexOf('|'); linea=g.slice(2,i); cat=g.slice(i+1); } // Hombre › Hoodies
@@ -1289,7 +1289,7 @@ function ir(g,desdeHistorial){
   // si esa marca no tiene nada en esa sección, la siguiente que sí tenga
   if(!fMarca&&(fEstado==='pedido'||fEstado==='acc')&&(g.startsWith('l:')||g==='acc'||['','hombre','mujer'].includes(g))){
     for(const m of TIENDA.marcas){ fMarca=m; if(filtrar().length) break; fMarca=''; } }
-  if(g.startsWith('m:')) fEstado=pestanaDeMarca();
+  if(g.startsWith('m:')) fEstado=g.includes('|')?'pedido':pestanaDeMarca();
   LS.set('linea',linea);
   modo(false); render(); window.scrollTo(0,0);
   if(!desdeHistorial&&vistaActual!==g) try{ history.pushState({ir:g},'','#ir='+encodeURIComponent(g)); }catch(e){}
