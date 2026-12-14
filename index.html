@@ -655,7 +655,12 @@ const TIENDA={
   beneficiario:'', // tu nombre como aparece en tu cuenta (si queda vacío no se muestra)
   cuentas:[
     {banco:'BBVA',clabe:'012580015327177407',tarjeta:'4815 1630 4201 6728'}
-  ]
+  ],
+  // PAGO CON TARJETA (Mercado Pago: débito y crédito, sin OXXO). La comisión de Mercado Pago la paga el cliente.
+  // Por ahora solo se ve en el borrador; activo:true la prende en la tienda real.
+  // servidor = dirección del cobrador (servidor-pagos/); vacío = MODO PRUEBA, no cobra nada.
+  // pct + fijo (+ IVA) = comisión de un solo pago; msi = % extra por meses sin intereses (CONFIRMAR con tu cuenta de Mercado Pago)
+  tarjeta:{activo:false, servidor:'', pct:3.49, fijo:4, iva:16, msi:{3:4.99, 6:7.99, 9:10.99, 12:13.99}}
 };
 const $=(s,el=document)=>el.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1447,6 +1452,58 @@ function totales(){ const sub=bolsa.reduce((a,x)=>a+(+x.precio||0),0); const env
   // hoy se aparta con el % de las prendas (redondeado); al llegar: el resto de las prendas + el envío
   const hoy=anticipoDe(sub);
   return {sub,env,tot:sub+env,hoy,resto:sub+env-hoy,hayPedido:bolsa.length>0}; }
+
+/* ---------- pago con tarjeta (Mercado Pago) ---------- */
+// por ahora solo en el borrador (o si TIENDA.tarjeta.activo)
+const tarjetaOn=()=>!!(TIENDA.tarjeta&&(TIENDA.tarjeta.activo||BORRADOR));
+let pagoHoy=LS.get('pagoHoy','anticipo'), meses=+LS.get('meses',1)||1;
+if(pago==='tarjeta'&&!tarjetaOn()) pago='transferencia';
+// lo que paga el cliente para que a ti te llegue "neto" completo: la comisión de Mercado Pago (+ IVA) se le suma
+function conComision(neto,m){ const t=TIENDA.tarjeta, iva=1+(+t.iva||0)/100, pct=((+t.pct||0)+(m>1?(+(t.msi||{})[m]||0):0))/100;
+  return neto>0?Math.ceil((neto+(+t.fijo||0)*iva)/(1-pct*iva)):0; }
+const MESES_OP=()=>[1].concat(Object.keys(TIENDA.tarjeta.msi||{}).map(Number).filter(n=>n>1).sort((a,b)=>a-b));
+// con tarjeta: lo de entrega inmediata se paga completo; lo sobre pedido con anticipo o completo (el cliente escoge)
+// el envío se paga junto con lo último (al liquidar), o hoy si paga todo
+function cobroTarjeta(){ const t=totales(), inm=bolsa.filter(x=>!x.sobrePedido).reduce((a,x)=>a+(+x.precio||0),0), sp=t.sub-inm;
+  const todo=pagoHoy==='todo'||sp<=0, neto=todo?t.tot:inm+anticipoDe(sp), cobro=conComision(neto,meses);
+  return {inm,sp,todo,neto,resto:t.tot-neto,cobro,comision:cobro-neto,t}; }
+function opcionesMeses(neto,nombreInput){ return MESES_OP().map(m=>{ const c=conComision(neto,m);
+  return '<label class="opt'+(meses===m?' on':'')+'"><input type="radio" name="'+nombreInput+'" value="'+m+'"'+(meses===m?' checked':'')+'><span><b>'+(m===1?'Un solo pago':m+' meses sin intereses')+'</b><small>'+(m===1?money(c)+' con la comisión de la tarjeta':money(c/m)+' al mes · total '+money(c))+'</small></span></label>'; }).join(''); }
+// manda al cliente a Mercado Pago. Sin servidor (modo prueba) solo avisa cuánto se cobraría.
+async function irAPagar(d){ const t=TIENDA.tarjeta;
+  LS.set('pagoPend',{folio:d.folio,hash:d.hash,cobro:d.cobro,tipo:d.tipo,fecha:Date.now()});
+  const b=document.activeElement;
+  if(!t.servidor){ const box=document.createElement('p'); box.className='plazo-aviso demo-pago';
+    box.innerHTML='<b>Modo prueba:</b> todavía no hay cuenta de Mercado Pago conectada. Aquí se abriría Mercado Pago para cobrar <b>'+money(d.cobro)+'</b>'+(d.meses>1?' a '+d.meses+' meses sin intereses':' en un solo pago')+' (pedido '+esc(d.folio)+(d.tipo==='resto'?', pago del resto':'')+'). No se cobró nada.';
+    document.querySelectorAll('.demo-pago').forEach(x=>x.remove()); if(b&&b.parentNode) b.parentNode.insertBefore(box,b.nextSibling); else toast('Modo prueba: se cobrarían '+money(d.cobro)); return; }
+  try{ if(b&&b.tagName==='BUTTON'){ b.disabled=true; b.textContent='Abriendo Mercado Pago…'; }
+    const r=await fetch(t.servidor.replace(/\/$/,'')+'/cobro',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});
+    const j=await r.json(); if(!r.ok||!j.url) throw new Error(j.error||'No se pudo abrir el pago');
+    location.href=j.url;
+  }catch(e){ toast(e.message||'No se pudo abrir el pago, intenta otra vez'); if(b&&b.tagName==='BUTTON'){ b.disabled=false; b.textContent='Intentar otra vez'; } } }
+function pedidoParaCobro(tipo){ const n=(($('#bNombre')||{}).value||nombre||'').trim(), ln=linkPedido();
+  return {tipo,borrador:BORRADOR,folio:folioPedido(),hash:ln.slice(ln.indexOf('#pedido=')+8),nombre:n,entrega,modo:pagoHoy,meses,
+    items:bolsa.map(x=>({id:x.id,color:x.color||'',talla:x.talla||'',precio:Math.round(+x.precio||0),sp:!!x.sobrePedido}))}; }
+// en la bolsa, con tarjeta: cuánto paga hoy (si hay algo sobre pedido) y en cuántos meses
+function bolsaTarjeta(){ const c=cobroTarjeta();
+  return (c.sp>0?'<p class="lbl" style="margin-top:6px">¿Cuánto pagas hoy?</p>'+
+    [['anticipo','Apartar con el '+(+TIENDA.anticipo||0)+' %',(c.inm>0?'Lo de entrega inmediata completo y lo sobre pedido con anticipo':'Lo sobre pedido con anticipo')+' · el resto cuando llegue'],
+     ['todo','Pagar todo de una','Ya no pagas nada cuando llegue']].map(o=>'<label class="opt'+(pagoHoy===o[0]?' on':'')+'"><input type="radio" name="phoy" value="'+o[0]+'"'+(pagoHoy===o[0]?' checked':'')+'><span><b>'+o[1]+'</b><small>'+o[2]+'</small></span></label>').join(''):'')+
+    '<p class="lbl" style="margin-top:6px">Pagos con tarjeta</p>'+opcionesMeses(c.neto,'meses')+
+    '<p class="note" style="margin:0 0 10px">Meses sin intereses solo con tarjetas de crédito participantes.</p>'; }
+function totalesTarjeta(){ const c=cobroTarjeta();
+  return '<div class="tot" style="margin-top:10px"><span>Pagas hoy</span><span>'+money(c.neto)+'</span></div>'+
+    '<div class="tot"><span>Comisión de tarjeta'+(meses>1?' ('+meses+' meses)':'')+'</span><span>'+money(c.comision)+'</span></div>'+
+    '<div class="tot apt-tot"><span>Total hoy con tarjeta</span><span>'+money(c.cobro)+'</span></div>'+
+    (meses>1?'<div class="tot"><span>'+meses+' pagos de</span><span>'+money(c.cobro/meses)+'</span></div>':'')+
+    (c.resto>0?'<div class="tot"><span>Liquidas al llegar</span><span>'+money(c.resto)+'</span></div>'+
+      '<p class="plazo-aviso">El resto lo pagas cuando llegue tu pedido, desde el link de tu pedido (con tarjeta o transferencia). Tienes 30 días a partir de tu orden para liquidar. Si no se liquida, el pedido se cancela y el anticipo no es reembolsable.</p>':''); }
+$('#ovBolsa').addEventListener('change',e=>{
+  if(e.target.name==='phoy'){ pagoHoy=e.target.value; LS.set('pagoHoy',pagoHoy); pintarBolsa(); }
+  if(e.target.name==='meses'){ meses=+e.target.value||1; LS.set('meses',meses); pintarBolsa(); } });
+document.addEventListener('click',e=>{ const b=e.target.closest('#btnTarjeta'); if(!b) return; e.preventDefault();
+  const c=cobroTarjeta(); const d=pedidoParaCobro('pedido'); d.cobro=c.cobro; irAPagar(d); });
+
 function pintarBolsa(){
   if(!bolsa.length){ $('#bolsaBody').innerHTML='<p class="empty">Tu bolsa está vacía.</p>'; $('#bolsaFoot').innerHTML='<button class="btn full" data-close>Seguir viendo</button>'; return; }
   const t=totales();
@@ -1457,15 +1514,22 @@ function pintarBolsa(){
     (t.env===0?'<p class="note" style="margin:0 0 8px;font-weight:700">Envío gratis en compras mayores a '+money(TIENDA.gratisMas)+'.</p>':'')+
     [['mty','Monterrey y área metropolitana, a domicilio','$'+TIENDA.envioMty],['nacional','Envío a otra ciudad','Por paquetería · $'+TIENDA.envioNacional+' (pedidos grandes o zonas alejadas se cotizan)']].map(o=>'<label class="opt'+(entrega===o[0]?' on':'')+'"><input type="radio" name="ent" value="'+o[0]+'"'+(entrega===o[0]?' checked':'')+'><span><b>'+o[1]+'</b><small>'+o[2]+'</small></span></label>').join('')+
     '<p class="lbl">Forma de pago</p>'+
-    [['transferencia','Transferencia'],['oxxo','Depósito en efectivo']].map(o=>'<label class="opt'+(pago===o[0]?' on':'')+'"><input type="radio" name="pag" value="'+o[0]+'"'+(pago===o[0]?' checked':'')+'><span><b>'+o[1]+'</b></span></label>').join('')+
-    (pago!=='efectivo'?'<details style="margin:4px 0 10px"><summary style="cursor:pointer;font-weight:700;font-size:14px">Ver datos para pagar</summary><div style="margin-top:10px">'+pagoHTML()+'</div></details>':'')+
+    [['transferencia','Transferencia',''],['oxxo','Depósito en efectivo','']].concat(tarjetaOn()?[['tarjeta','Tarjeta de débito o crédito','Por Mercado Pago · hasta '+Math.max(...MESES_OP())+' meses sin intereses · la comisión de la tarjeta se suma']]:[]).map(o=>'<label class="opt'+(pago===o[0]?' on':'')+'"><input type="radio" name="pag" value="'+o[0]+'"'+(pago===o[0]?' checked':'')+'><span><b>'+o[1]+'</b>'+(o[2]?'<small>'+o[2]+'</small>':'')+'</span></label>').join('')+
+    (pago==='tarjeta'?bolsaTarjeta():pago!=='efectivo'?'<details style="margin:4px 0 10px"><summary style="cursor:pointer;font-weight:700;font-size:14px">Ver datos para pagar</summary><div style="margin-top:10px">'+pagoHTML()+'</div></details>':'')+
     '<label class="lbl" style="display:block">Tu nombre <span style="font-weight:500;text-transform:none;letter-spacing:0;color:var(--muted)">(opcional)</span><input class="in" id="bNombre" value="'+esc(nombre)+'" placeholder="Para saber quién pide" autocomplete="name"></label>'+
     '<div style="margin-top:14px"><div class="tot"><span>Productos ('+bolsa.length+')</span><span>'+money(t.sub)+'</span></div>'+
     '<div class="tot"><span>Envío</span><span>'+(t.env?money(t.env):'Gratis')+'</span></div>'+
     '<div class="tot big"><span>Total</span><span>'+money(t.tot)+'</span></div>'+
+    (pago==='tarjeta'?totalesTarjeta():
     (t.hayPedido?'<div class="tot apt-tot"><span>Aparta hoy con</span><span>'+money(t.hoy)+'</span></div><div class="tot"><span>Liquidas al llegar</span><span>'+money(t.resto)+'</span></div>'+
       // si paga solo el anticipo: aviso del plazo (Términos › Pagos y anticipo)
-      '<p class="plazo-aviso">Tienes 30 días a partir de tu orden para liquidar. Si no se liquida, el pedido se cancela y el anticipo no es reembolsable.</p>':'')+'</div>';
+      '<p class="plazo-aviso">Tienes 30 días a partir de tu orden para liquidar. Si no se liquida, el pedido se cancela y el anticipo no es reembolsable.</p>':''))+'</div>';
+  // con tarjeta: un botón que abre Mercado Pago (el pedido igual se puede mandar por WhatsApp)
+  if(pago==='tarjeta'){ const c=cobroTarjeta();
+    $('#bolsaFoot').innerHTML='<button type="button" class="btn full" id="btnTarjeta">Pagar con tarjeta · '+money(c.cobro)+'</button>'+
+      '<p class="note" style="text-align:center">Se abre Mercado Pago y ahí pones tu tarjeta. Nosotros nunca vemos tus datos.</p>'+
+      '<a class="btn o full" id="btnPedir" target="_blank" rel="noopener" style="margin-top:8px">Mejor pedir por WhatsApp</a>';
+    actualizarPedido(); return; }
   // el pedido se manda como LINK con su número (DM: se copia y se abre el chat; WhatsApp: va escrito)
   // WhatsApp primero: ahí el mensaje llega ya escrito; en Instagram hay que pegarlo
   $('#bolsaFoot').innerHTML='<a class="btn full" id="btnPedir" target="_blank" rel="noopener">Pedir por WhatsApp</a>'+
@@ -1494,7 +1558,7 @@ const baseURL=()=>location.origin+location.pathname;
 // el pedido completo cabe en un link: #pedido=folio~entrega~pago~nombre!prenda~color~talla~precio,...
 // (el precio va en el link para ver siempre el que vio el cliente)
 function linkPedido(){ const n=(($('#bNombre')||{}).value||nombre||'').trim();
-  return baseURL()+'#pedido='+[folioPedido(),entrega==='mty'?'m':'n',pago==='oxxo'?'o':'t',enc(n)].join('~')+'!'+bolsa.map(x=>[x.id,enc(x.color||''),enc(x.talla||''),Math.round(+x.precio||0)].join('~')).join(','); }
+  return baseURL()+'#pedido='+[folioPedido(),entrega==='mty'?'m':'n',pago==='oxxo'?'o':pago==='tarjeta'?(pagoHoy==='todo'?'k':'c'):'t',enc(n)].join('~')+'!'+bolsa.map(x=>[x.id,enc(x.color||''),enc(x.talla||''),Math.round(+x.precio||0)].join('~')).join(','); }
 // el mensaje: número de pedido, una línea por prenda, total, anticipo (en negritas en WhatsApp) y el link con fotos al final
 // fecha límite para liquidar: el mismo día del mes siguiente (3 nov → 3 dic); si ese mes no tiene ese día, el último del mes (31 ene → 28 feb)
 function fechaLimite(hoy){ const d=hoy||new Date(), f=new Date(d.getFullYear(),d.getMonth()+1,1), ult=new Date(f.getFullYear(),f.getMonth()+1,0).getDate(); f.setDate(Math.min(d.getDate(),ult)); return f; }
@@ -1517,7 +1581,9 @@ function verPedido(h){
     const c=p?((p.colores||[]).find(x=>x.nombre===color)||(p.colores||[])[0]||{}):{};
     // el precio que vio el cliente (si el link es viejo y no lo trae, el de hoy)
     return {p,id,color,talla,foto:p?((c.fotos&&c.fotos[0])||foto1(p)):'',precio:pre!=null&&pre!==''?+pre||0:(p?+p.precio||0:0)}; });
-  const sub=items.reduce((a,x)=>a+x.precio,0), env=sub>(+TIENDA.gratisMas||Infinity)?0:ent==='n'?TIENDA.envioNacional:TIENDA.envioMty, hoy=anticipoDe(sub);
+  const sub=items.reduce((a,x)=>a+x.precio,0), env=sub>(+TIENDA.gratisMas||Infinity)?0:ent==='n'?TIENDA.envioNacional:TIENDA.envioMty;
+  // con tarjeta (c = anticipo, k = todo): lo de entrega inmediata va completo y lo sobre pedido con anticipo, igual que en la bolsa
+  const inmP=items.filter(x=>x.p&&!sobrePedido(x.p)).reduce((a,x)=>a+x.precio,0), hoy=pag==='k'?sub+env:pag==='c'?inmP+anticipoDe(sub-inmP):anticipoDe(sub);
   $('#pdTit').textContent='Pedido '+(fol||'');
   $('#pdBody').innerHTML=(nom?'<p class="lbl" style="margin:0 0 6px">Cliente: <span style="text-transform:none;letter-spacing:0;font-weight:600">'+esc(dec(nom))+'</span></p>':'')+
     items.map(x=>'<div class="it">'+(x.foto?'<img src="'+esc(x.foto)+'" alt="">':'<img alt="">')+'<div><b>'+esc(x.p?(x.p.codigo?x.p.codigo+' · ':'')+x.p.nombre:'Prenda que ya no está en la tienda')+'</b><small>'+esc([x.p&&x.p.marca,x.color,x.talla?'Talla '+x.talla:'',x.p&&etiqueta(x.p)[1]].filter(Boolean).join(' · '))+'</small><p class="p">'+money(x.precio)+'</p></div><span></span></div>').join('')+
@@ -1525,9 +1591,30 @@ function verPedido(h){
     '<div class="tot"><span>Envío '+(ent==='n'?'a otra ciudad':'Monterrey')+'</span><span>'+(env?money(env):'Gratis')+'</span></div>'+
     '<div class="tot big"><span>Total</span><span>'+money(sub+env)+'</span></div>'+
     '<div class="tot apt-tot"><span>Aparta hoy con</span><span>'+money(hoy)+'</span></div><div class="tot"><span>Liquida al llegar</span><span>'+money(sub+env-hoy)+'</span></div></div>'+
-    '<p class="note">Pago: '+(pag==='o'?'Depósito en efectivo':'Transferencia')+' · Precios del momento del pedido.</p>';
+    '<p class="note">Pago: '+(pag==='o'?'Depósito en efectivo':pag==='c'||pag==='k'?'Tarjeta':'Transferencia')+' · Precios del momento del pedido.</p>'+
+    (tarjetaOn()?'<div id="pdPago"></div>':'');
   abrir('ovPedido');
+  if(tarjetaOn()) pintarPagoPedido({folio:fol,hash:h,total:sub+env,anticipo:hoy,items});
 }
+// en el link del pedido: cuánto lleva pagado y botón para pagar lo que falta (tarjeta o transferencia)
+// el servidor le pregunta a Mercado Pago lo que ya entró con tarjeta para ese folio; sin servidor (modo prueba) se supone que ya dio el anticipo
+let pdCtx=null;
+async function pintarPagoPedido(ctx){ pdCtx=ctx; const box=$('#pdPago'); if(!box) return; const t=TIENDA.tarjeta;
+  let pagado=null; box.innerHTML='<p class="note">Revisando tus pagos…</p>';
+  if(t.servidor){ try{ const r=await fetch(t.servidor.replace(/\/$/,'')+'/estado?folio='+encodeURIComponent(ctx.folio)); const j=await r.json(); pagado=+j.pagado||0; }catch(e){ pagado=null; } }
+  else pagado=ctx.anticipo; // modo prueba
+  ctx.pagado=pagado; const falta=pagado==null?null:Math.max(0,ctx.total-pagado); ctx.falta=falta;
+  box.innerHTML='<p class="lbl" style="margin-top:16px">Tu pago</p>'+
+    (pagado==null?'<p class="note">No pudimos revisar tus pagos ahorita. Si ya pagaste, mándanos tu comprobante por WhatsApp.</p>':
+    '<div class="tot"><span>Ya pagaste'+(t.servidor?' con tarjeta':' (ejemplo, modo prueba)')+'</span><span>'+money(pagado)+'</span></div>'+
+    (falta>0?'<div class="tot apt-tot"><span>Te falta</span><span>'+money(falta)+'</span></div>'+
+      '<p class="lbl" style="margin-top:10px">Pagar lo que falta con tarjeta</p>'+opcionesMeses(falta,'mesesR')+
+      '<button type="button" class="btn full" id="btnResto">Pagar '+money(conComision(falta,meses))+' con tarjeta</button>'+
+      '<details style="margin:10px 0"><summary style="cursor:pointer;font-weight:700;font-size:14px">Prefiero pagar por transferencia</summary><div style="margin-top:10px">'+pagoHTML()+'</div></details>':
+      '<p class="plazo-aviso" style="font-weight:700;color:var(--ink)">Tu pedido está pagado completo. ¡Gracias!</p>')); }
+$('#ovPedido').addEventListener('change',e=>{ if(e.target.name==='mesesR'&&pdCtx){ meses=+e.target.value||1; LS.set('meses',meses); pintarPagoPedido(pdCtx); } });
+document.addEventListener('click',e=>{ const b=e.target.closest('#btnResto'); if(!b||!pdCtx||!pdCtx.falta) return; e.preventDefault();
+  irAPagar({tipo:'resto',borrador:BORRADOR,folio:pdCtx.folio,hash:pdCtx.hash,meses,cobro:conComision(pdCtx.falta,meses)}); });
 
 // 2 · imagen tipo ticket del pedido, en el estilo de la tienda
 function cargarImg(src){ return new Promise(r=>{ const i=new Image(); i.onload=()=>r(i); i.onerror=()=>r(null); i.src=src; }); }
@@ -1650,7 +1737,18 @@ fetch(ARRIBA+'datos.json',{cache:'no-cache'}).then(r=>r.ok?r.json():{productos:[
   ['hombre','mujer'].forEach(l=>{ $('#m'+(l==='hombre'?'Hombre':'Mujer')).innerHTML=[['','Ver todo']].concat(TIENDA.chips[l].map(c=>[c,c])).map(c=>'<button data-go="l:'+l+'|'+esc(c[0])+'">'+esc(c[1])+'</button>').join(''); });
   $('#mMarcas').innerHTML=TIENDA.menuMarcas.map(m=>'<button data-go="'+esc(m[1])+'">'+esc(m[0])+'</button>').join('');
   renderInicio(); render(); quitarIntro();
-  if((location.hash||'').startsWith('#pedido=')) verPedido(location.hash.slice(8));
+  const qp=new URLSearchParams(location.search), pend=LS.get('pagoPend',null);
+  // de regreso de Mercado Pago (?pago=…&status=…): se abre su pedido con el aviso del pago
+  if(qp.has('pago')&&tarjetaOn()&&pend&&pend.hash){ const st=qp.get('status')||qp.get('collection_status')||qp.get('pago');
+    try{ history.replaceState(null,'',location.pathname); }catch(e){}
+    if(st==='approved'&&pend.tipo==='pedido'){ bolsa=[]; guardarBolsa(); }
+    verPedido(pend.hash);
+    const ok=st==='approved', esp=st==='pending'||st==='in_process';
+    $('#pdBody').insertAdjacentHTML('afterbegin','<p class="plazo-aviso" style="margin:0 0 12px;font-weight:700;color:var(--ink)">'+
+      (ok?'¡Pago recibido! Tu pago con tarjeta quedó listo.':esp?'Tu pago está en revisión de Mercado Pago. Te avisamos en cuanto se apruebe.':'El pago no se completó. Puedes intentar otra vez o pagar por transferencia.')+'</p>'+
+      (ok?'<a class="btn full" style="margin-bottom:12px" target="_blank" rel="noopener" href="'+esc(wa('Hola, ya pagué con tarjeta mi pedido *'+pend.folio+'* ('+(pend.tipo==='resto'?'el resto':'hoy')+').\n\nVer pedido:\n'+location.origin+location.pathname+'#pedido='+pend.hash))+'">Avisar por WhatsApp</a>':''));
+  }
+  else if((location.hash||'').startsWith('#pedido=')) verPedido(location.hash.slice(8));
   else if((location.hash||'').startsWith('#ir=')) ir(decodeURIComponent(location.hash.slice(4)),true); // link directo a una sección
   else { const id=decodeURIComponent((location.hash||'').slice(1)); if(id&&prenda(id)) abrirProducto(id,true); }
 });
