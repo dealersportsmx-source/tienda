@@ -2,27 +2,27 @@
 // Crea el cobro en Mercado Pago (Checkout Pro) y dice cuánto ya pagó un pedido con tarjeta.
 // La llave de Mercado Pago NO va aquí: se guarda en Cloudflare como secreto MP_TOKEN (la pones tú).
 //
-//   POST /cobro   {tipo:'pedido'|'resto', folio, hash, items?, modo?, meses, cobro, nombre?, entrega?}  → {url}
+//   POST /cobro   {tipo:"pedido"|"resto", folio, hash, modo?, nombre?, entrega?}  → {url}
 //   GET  /estado?folio=DSM-...                                                                      → {pagado}
 //
 // Reglas (iguales a la tienda):
 // - débito y crédito; sin OXXO ni pagos en efectivo
 // - la comisión de Mercado Pago (+ IVA) la paga el cliente: se suma al cobro
-// - meses sin intereses con su % extra (también lo paga el cliente)
+// - los meses los escoge el cliente dentro de Mercado Pago (con intereses, los paga él)
 // - lo de entrega inmediata se paga completo; lo sobre pedido con anticipo o completo; el envío con lo último
 // - el servidor vuelve a calcular todo con los precios de la tienda (datos.json): no se fía de lo que mande el navegador
 
 const TIENDA = 'https://dealersportsmx.com';
 const ORIGENES = ['https://dealersportsmx.com', 'https://www.dealersportsmx.com', 'http://localhost:8769'];
 // mismos números que TIENDA.tarjeta en index.html (si los cambias allá, cámbialos aquí)
-const TARJETA = { pct: 3.49, fijo: 4, iva: 16, msi: { 3: 4.99, 6: 7.99, 9: 10.99, 12: 13.99 } };
-const ENVIO = { m: 100, n: 150 }; // por si datos.json no trae los suyos
+const TARJETA = { pct: 3.49, fijo: 4, iva: 16 };
+const ENVIO = { m: 100, n: 150, x: 250, tope: 150 }; // igual que la tienda (envioMty, envioNacional, envioExpress, envioTope)
 
 const json = (o, status, origen) => new Response(JSON.stringify(o), { status: status || 200, headers: { 'Content-Type': 'application/json', ...cors(origen) } });
 const cors = o => ({ 'Access-Control-Allow-Origin': ORIGENES.includes(o) ? o : ORIGENES[0], 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' });
 
-function conComision(neto, m) {
-  const iva = 1 + TARJETA.iva / 100, pct = (TARJETA.pct + (m > 1 ? (TARJETA.msi[m] || 0) : 0)) / 100;
+function conComision(neto) {
+  const iva = 1 + TARJETA.iva / 100, pct = TARJETA.pct / 100;
   return neto > 0 ? Math.ceil((neto + TARJETA.fijo * iva) / (1 - pct * iva)) : 0;
 }
 function redondear(x, r) { r = +r || 1; const v = Math.round((+x || 0) * 100) / 100; return Math.floor(v / r + 0.5 + 1e-9) * r; }
@@ -36,7 +36,7 @@ async function datosTienda() {
 function leerHash(hash) {
   const [cab, its] = String(hash || '').split('!'); const [folio, ent] = (cab || '').split('~');
   const items = (its || '').split(',').filter(Boolean).map(s => { const [id, col, tal, pre] = s.split('~'); return { id, color: dec(col), talla: dec(tal), precio: +pre || 0 }; });
-  return { folio, ent: ent === 'n' ? 'n' : 'm', items };
+  return { folio, ent: ['n', 'x'].includes(ent) ? ent : 'm', items };
 }
 const dec = s => { try { return decodeURIComponent(s || ''); } catch (e) { return s || ''; } };
 
@@ -75,12 +75,13 @@ export default {
         return json({ pagado: await pagadoDe(folio, env) }, 200, origen);
       }
       if (url.pathname === '/cobro' && req.method === 'POST') {
-        const b = await req.json(), meses = [3, 6, 9, 12].includes(+b.meses) ? +b.meses : 1;
+        const b = await req.json();
         const ped = leerHash(b.hash);
         if (!ped.folio || ped.folio !== b.folio || !ped.items.length) return json({ error: 'El pedido no es válido' }, 400, origen);
         const d = await datosTienda(), aj = d.ajustes || {};
         const { sub, inm, sp } = revisar(ped.items, d);
-        const gratisMas = +aj.gratisMas || 3000, env_ = sub > gratisMas ? 0 : (ped.ent === 'n' ? (+aj.envioNac || ENVIO.n) : (+aj.envioMty || ENVIO.m));
+        const gratisMas = +aj.gratisMas || 3000, costo = ped.ent === 'x' ? ENVIO.x : ped.ent === 'n' ? (+aj.envioNac || ENVIO.n) : (+aj.envioMty || ENVIO.m);
+        const env_ = sub > gratisMas ? Math.max(0, costo - ENVIO.tope) : costo;
         const total = sub + env_, anticipo = pct => redondear(sp * pct / 100, aj.red || 50);
         let neto, concepto;
         if (b.tipo === 'resto') {
@@ -91,13 +92,13 @@ export default {
           neto = todo ? total : inm + anticipo(+aj.anticipo || 30);
           concepto = (todo ? 'Pedido ' : 'Anticipo del pedido ') + b.folio;
         }
-        const cobro = conComision(neto, meses);
+        const cobro = conComision(neto);
         const vuelta = TIENDA + '/' + (b.borrador ? 'borrador/' : '') + '?pago=';
         const pref = {
           items: [{ id: b.folio, title: concepto + ' · DEALER SPORTS MX', quantity: 1, currency_id: 'MXN', unit_price: cobro }],
           external_reference: b.folio,
-          metadata: { folio: b.folio, tipo: b.tipo, neto, meses },
-          payment_methods: { excluded_payment_types: [{ id: 'ticket' }, { id: 'atm' }], installments: meses, default_installments: meses },
+          metadata: { folio: b.folio, tipo: b.tipo, neto },
+          payment_methods: { excluded_payment_types: [{ id: 'ticket' }, { id: 'atm' }], installments: 12 }, // hasta 12 meses (con intereses, los paga el cliente)
           back_urls: { success: vuelta + 'ok', pending: vuelta + 'espera', failure: vuelta + 'error' },
           auto_return: 'approved',
           statement_descriptor: 'DEALERSPORTSMX',
