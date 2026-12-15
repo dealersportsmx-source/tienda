@@ -663,9 +663,9 @@ const TIENDA={
   // pct + fijo (+ IVA) = comisión de Mercado Pago (CONFIRMAR con tu cuenta). Los meses los escoge el cliente dentro de
   // Mercado Pago y los intereses los paga él directo (meses CON intereses); a ti no te cuestan.
   tarjeta:{activo:false, servidor:'', pct:3.49, fijo:4, iva:16},
-  // ENVÍOS (paquetería express y tope de envío gratis; por ahora solo en el borrador, junto con la tarjeta):
-  // arriba de gratisMas te cubrimos hasta envioTope; si el cliente escoge una más cara paga la diferencia
-  envioExpress:250, envioTope:150
+  // ENVÍOS nuevos (por ahora solo en el borrador, junto con la tarjeta): FedEx o Estafeta y DHL.
+  // Arriba de gratisMas el envío es gratis (envioTope 0 = sin tope); zonas extendidas o paquetes muy grandes se cotizan aparte
+  envioFedex:170, envioExpress:250, envioTope:0
 };
 const $=(s,el=document)=>el.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -916,13 +916,13 @@ function aplicarDescuentos(ds){
     const pct=pctDe(x,p); if(!(pct>0&&pct<100)) return;
     (p.colores||[]).forEach(c=>{ if(c.antes>c.precio) return; const nuevo=precioRebaja(c.precio*(1-pct/100)); if(nuevo>0&&nuevo<c.precio){ c.desc={pct,antes:+c.precio}; c.precio=nuevo; } }); });
 }
-// envíos: mty = Monterrey a domicilio · nacional = paquetería económica · express = paquetería express (solo borrador)
-// arriba de gratisMas: te cubrimos hasta envioTope (si no hay tope, todo gratis); el cliente paga solo la diferencia
-function costoEnvio(ent){ return +(ent==='mty'?TIENDA.envioMty:ent==='express'?TIENDA.envioExpress:TIENDA.envioNacional)||0; }
+// envíos: mty = Monterrey a domicilio · nacional = FedEx o Estafeta · express = DHL (los dos últimos con precio nuevo solo en el borrador)
+// arriba de gratisMas: envío gratis (si hubiera envioTope, el cliente pagaría solo la diferencia)
+function costoEnvio(ent){ return +(ent==='mty'?TIENDA.envioMty:ent==='express'?TIENDA.envioExpress:(tarjetaOn()?TIENDA.envioFedex:TIENDA.envioNacional))||0; }
 function envioDe(prendas,ent){ ent=ent||entrega; const c=costoEnvio(ent); if(!((+prendas||0)>(+TIENDA.gratisMas||Infinity))) return c;
   return +TIENDA.envioTope>0?Math.max(0,c-TIENDA.envioTope):0; }
 const ENT_COD={mty:'m',nacional:'n',express:'x'}, ENT_DE={m:'mty',n:'nacional',x:'express'};
-const nombreEnvio=ent=>ent==='mty'?'Monterrey':ent==='express'?'express':'a otra ciudad';
+const nombreEnvio=ent=>ent==='mty'?'Monterrey':ent==='express'?'por DHL':tarjetaOn()?'por FedEx o Estafeta':'a otra ciudad';
 /* tarjeta de producto: igual en toda la tienda */
 function tagsHTML(p){ const t=etiqueta(p); return '<span class="tags"><span class="tag t-'+t[0]+'">'+esc(t[1])+'</span>'+(p.masVendido?'<span class="tag t-mv">Más vendido</span>':'')+(enRebaja(p)?'<span class="tag t-reb">Rebaja</span>':'')+(p.desc?'<span class="tag t-desc">Rebaja</span>':'')+
     (ADMIN&&revisarTipo(p)?'<span class="tag t-rev">Revisar tipo</span>':'')+'</span>'; } // solo en modo administrador
@@ -1496,15 +1496,14 @@ function pedidoParaCobro(tipo){ const n=(($('#bNombre')||{}).value||nombre||'').
   return {tipo,borrador:BORRADOR,folio:folioPedido(),hash:ln.slice(ln.indexOf('#pedido=')+8),nombre:n,entrega,modo:pagoHoy,
     items:bolsa.map(x=>({id:x.id,color:x.color||'',talla:x.talla||'',precio:Math.round(+x.precio||0),sp:!!x.sobrePedido}))}; }
 // envíos tipo Unique (borrador): Monterrey, paquetería económica o express, cada una con su precio;
-// en compras mayores a gratisMas te cubrimos hasta envioTope y si escoges una más cara pagas solo la diferencia
-function envioNuevo(t){ const gratis=t.sub>(+TIENDA.gratisMas||Infinity), tope=+TIENDA.envioTope||0, s=v=>' <s style="font-weight:500;color:var(--muted)">'+money(v)+'</s>';
-  const ops=[['mty','Monterrey y área metropolitana','A domicilio'],['nacional','Paquetería económica','Resto de México · 3 a 6 días hábiles · con guía de rastreo'],['express','Paquetería express','Resto de México · 1 a 3 días hábiles · con guía de rastreo']];
-  return '<p class="note" style="margin:0 0 8px">'+(gratis?'<b>Envío gratis:</b> en compras mayores a '+money(TIENDA.gratisMas)+(tope?' te cubrimos hasta '+money(tope)+' de tu envío; si escoges una opción más cara pagas solo la diferencia.':' tu envío va por nuestra cuenta.'):
-      'Envío gratis en compras mayores a '+money(TIENDA.gratisMas)+(tope?' (te cubrimos hasta '+money(tope)+').':'.'))+'</p>'+
+// opciones de envío: Monterrey, FedEx o Estafeta, DHL; en compras mayores a gratisMas, gratis
+function envioNuevo(t){ const gratis=t.sub>(+TIENDA.gratisMas||Infinity), s=v=>' <s style="font-weight:500;color:var(--muted)">'+money(v)+'</s>';
+  const ops=[['mty','Monterrey y área metropolitana','A domicilio · llega el mismo día'],['nacional','FedEx o Estafeta','Todo México · 3 a 7 días hábiles · con guía de rastreo'],['express','DHL','Todo México · 1 a 3 días hábiles · con guía de rastreo']];
+  return '<p class="note" style="margin:0 0 8px">'+(gratis?'<b>Tu envío es gratis</b> por comprar más de '+money(TIENDA.gratisMas)+'.':'Envío gratis en compras mayores a '+money(TIENDA.gratisMas)+'.')+'</p>'+
     ops.map(o=>{ const c=costoEnvio(o[0]), paga=envioDe(t.sub,o[0]), no=o[0]==='mty'&&/^\d{5}$/.test(dir.cp)&&!esNL(dir.cp);
       return '<label class="opt'+(entrega===o[0]?' on':'')+'"'+(no?' style="opacity:.45"':'')+'><input type="radio" name="ent" value="'+o[0]+'"'+(entrega===o[0]?' checked':'')+(no?' disabled':'')+'><span><b>'+o[1]+'</b><small>'+(no?'Tu código postal no es de Nuevo León':o[2])+'</small></span>'+
         '<span style="margin-left:auto;font-weight:800;white-space:nowrap;font-size:14px">'+(gratis?(paga?money(paga)+s(c):'Gratis'+s(c)):money(c))+'</span></label>'; }).join('')+
-    '<p class="note" style="margin:0 0 10px">Pedidos grandes o zonas alejadas se cotizan.</p>'+formEnvio(); }
+    '<p class="note" style="margin:0 0 10px">Zonas extendidas o paquetes muy grandes se cotizan aparte.</p>'+formEnvio(); }
 
 /* ---------- dirección de envío (borrador): como Vaelite, pero empieza por el código postal y se acuerda de ti ---------- */
 // con el C.P. se llenan solos el estado y la lista de colonias; si no es de Nuevo León se quita "Monterrey a domicilio";
@@ -1563,10 +1562,11 @@ function bolsaTarjeta(){ const c=cobroTarjeta();
     '<p class="note" style="margin:4px 0 10px">¿A meses? Los escoges en Mercado Pago al pagar con tu tarjeta de crédito; los intereses los pone Mercado Pago o tu banco.</p>'; }
 function totalesTarjeta(){ const c=cobroTarjeta();
   return '<div class="tot" style="margin-top:10px"><span>Pagas hoy</span><span>'+money(c.neto)+'</span></div>'+
-    '<div class="tot"><span>Comisión de tarjeta</span><span>'+money(c.comision)+'</span></div>'+
+    '<div class="tot"><span>Comisión de Mercado Pago</span><span>'+money(c.comision)+'</span></div>'+
+    '<p class="note" style="margin:0 0 6px">Es lo que cobra Mercado Pago por pagar con tarjeta. Si pagas por transferencia no hay comisión.</p>'+
     '<div class="tot apt-tot"><span>Total hoy con tarjeta</span><span>'+money(c.cobro)+'</span></div>'+
     (c.resto>0?'<div class="tot"><span>Liquidas al llegar</span><span>'+money(c.resto)+'</span></div>'+
-      '<p class="plazo-aviso">El resto lo pagas cuando llegue tu pedido, desde el link de tu pedido (con tarjeta o transferencia). Tienes 30 días a partir de tu orden para liquidar. Si no se liquida, el pedido se cancela y el anticipo no es reembolsable.</p>':''); }
+      '<p class="plazo-aviso"><b>¿Cómo pago el resto?</b> Cuando llegue tu pedido te avisamos por WhatsApp y te mandamos el link de tu pedido. Ahí pagas lo que falta con tarjeta o por transferencia. Tienes 30 días a partir de tu orden para liquidar; si no se liquida, el pedido se cancela y el anticipo no es reembolsable.</p>':''); }
 $('#ovBolsa').addEventListener('change',e=>{
   if(e.target.name==='phoy'){ pagoHoy=e.target.value; LS.set('pagoHoy',pagoHoy); pintarBolsa(); } });
 document.addEventListener('click',e=>{ const b=e.target.closest('#btnTarjeta'); if(!b) return; e.preventDefault();
@@ -1597,7 +1597,7 @@ function pintarBolsa(){
   // con tarjeta: un botón que abre Mercado Pago (el pedido igual se puede mandar por WhatsApp)
   if(pago==='tarjeta'){ const c=cobroTarjeta();
     $('#bolsaFoot').innerHTML='<button type="button" class="btn full" id="btnTarjeta">Pagar con tarjeta · '+money(c.cobro)+'</button>'+
-      '<p class="note" style="text-align:center">Se abre Mercado Pago y ahí pones tu tarjeta. Nosotros nunca vemos tus datos.</p>'+
+      '<p class="note" style="text-align:center">🔒 Pago seguro con Mercado Pago. Los datos de tu tarjeta los recibe solo Mercado Pago; nosotros no los vemos ni los guardamos.</p>'+
       '<a class="btn o full" id="btnPedir" target="_blank" rel="noopener" style="margin-top:8px">Mejor pedir por WhatsApp</a>';
     actualizarPedido(); return; }
   // el pedido se manda como LINK con su número (DM: se copia y se abre el chat; WhatsApp: va escrito)
@@ -1613,7 +1613,7 @@ function mensaje(){
   const lineas=bolsa.map((x,i)=>(i+1)+'. '+x.nombre+(x.marca?' ('+x.marca+')':'')+(x.color?' · '+x.color:'')+(x.talla?' · Talla '+x.talla:'')+(x.estado?' · '+x.estado:'')+' — '+money(x.precio));
   return 'Hola DEALER SPORTS MX.'+(n.trim()?' Soy '+n.trim()+'.':'')+' Quiero hacer este pedido:\n\n'+lineas.join('\n')+
     '\n\nProductos: '+money(t.sub)+
-    '\nEntrega: '+(entrega==='mty'?'Monterrey y área metropolitana, a domicilio':entrega==='express'?'Paquetería express':'Envío a otra ciudad')+' ('+(t.env?money(t.env):'gratis')+')'+
+    '\nEntrega: '+(entrega==='mty'?'Monterrey y área metropolitana, a domicilio':entrega==='express'?'DHL':tarjetaOn()?'FedEx o Estafeta':'Envío a otra ciudad')+' ('+(t.env?money(t.env):'gratis')+')'+
     '\nTotal: '+money(t.tot)+
     (t.hayPedido?'\nAparto hoy con: '+money(t.hoy)+'\nResto al llegar: '+money(t.resto):'')+
     '\nPago: '+{transferencia:'Transferencia',oxxo:'Depósito en efectivo',efectivo:'Efectivo al recibir'}[pago];
@@ -1683,7 +1683,7 @@ async function pintarPagoPedido(ctx){ pdCtx=ctx; const box=$('#pdPago'); if(!box
     (pagado==null?'<p class="note">No pudimos revisar tus pagos ahorita. Si ya pagaste, mándanos tu comprobante por WhatsApp.</p>':
     '<div class="tot"><span>Ya pagaste'+(t.servidor?' con tarjeta':' (ejemplo, modo prueba)')+'</span><span>'+money(pagado)+'</span></div>'+
     (falta>0?'<div class="tot apt-tot"><span>Te falta</span><span>'+money(falta)+'</span></div>'+
-      '<div class="tot" style="margin-top:10px"><span>Comisión de tarjeta</span><span>'+money(conComision(falta)-falta)+'</span></div>'+
+      '<div class="tot" style="margin-top:10px"><span>Comisión de Mercado Pago</span><span>'+money(conComision(falta)-falta)+'</span></div>'+
       '<button type="button" class="btn full" id="btnResto">Pagar '+money(conComision(falta))+' con tarjeta</button>'+
       '<details style="margin:10px 0"><summary style="cursor:pointer;font-weight:700;font-size:14px">Prefiero pagar por transferencia</summary><div style="margin-top:10px">'+pagoHTML()+'</div></details>':
       '<p class="plazo-aviso" style="font-weight:700;color:var(--ink)">Tu pedido está pagado completo. ¡Gracias!</p>')); }

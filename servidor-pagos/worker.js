@@ -16,7 +16,7 @@ const TIENDA = 'https://dealersportsmx.com';
 const ORIGENES = ['https://dealersportsmx.com', 'https://www.dealersportsmx.com', 'http://localhost:8769'];
 // mismos números que TIENDA.tarjeta en index.html (si los cambias allá, cámbialos aquí)
 const TARJETA = { pct: 3.49, fijo: 4, iva: 16 };
-const ENVIO = { m: 100, n: 150, x: 250, tope: 150 }; // igual que la tienda (envioMty, envioNacional, envioExpress, envioTope)
+const ENVIO = { m: 100, n: 170, x: 250, tope: 0 }; // igual que la tienda: Monterrey, FedEx o Estafeta, DHL; arriba de gratisMas gratis (tope 0 = sin tope)
 
 const json = (o, status, origen) => new Response(JSON.stringify(o), { status: status || 200, headers: { 'Content-Type': 'application/json', ...cors(origen) } });
 const cors = o => ({ 'Access-Control-Allow-Origin': ORIGENES.includes(o) ? o : ORIGENES[0], 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' });
@@ -80,8 +80,8 @@ export default {
         if (!ped.folio || ped.folio !== b.folio || !ped.items.length) return json({ error: 'El pedido no es válido' }, 400, origen);
         const d = await datosTienda(), aj = d.ajustes || {};
         const { sub, inm, sp } = revisar(ped.items, d);
-        const gratisMas = +aj.gratisMas || 3000, costo = ped.ent === 'x' ? ENVIO.x : ped.ent === 'n' ? (+aj.envioNac || ENVIO.n) : (+aj.envioMty || ENVIO.m);
-        const env_ = sub > gratisMas ? Math.max(0, costo - ENVIO.tope) : costo;
+        const gratisMas = +aj.gratisMas || 3000, costo = ped.ent === 'x' ? ENVIO.x : ped.ent === 'n' ? ENVIO.n : ENVIO.m;
+        const env_ = sub > gratisMas ? (ENVIO.tope > 0 ? Math.max(0, costo - ENVIO.tope) : 0) : costo;
         const total = sub + env_, anticipo = pct => redondear(sp * pct / 100, aj.red || 50);
         let neto, concepto;
         if (b.tipo === 'resto') {
