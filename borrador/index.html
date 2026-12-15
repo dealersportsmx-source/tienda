@@ -337,6 +337,7 @@ footer.pie button,footer.pie a{all:unset;cursor:pointer;color:var(--ink);font-we
 .estado{display:inline-block;margin-top:10px;font-size:12px;font-weight:800;padding:4px 10px;border-radius:999px;letter-spacing:.03em}
 .estado.pre,.estado.cam{background:#2563EB;color:#fff}.estado.drop{background:#7C3AED;color:#fff}.estado.disp{background:#16A34A;color:#fff}.estado.reb{background:#E0243F;color:#fff;margin-left:6px}
 /* pestañas de estado: todas iguales (sin colores); la elegida en blanco. Los colores por estado solo van en las etiquetas de las prendas */
+.in.falta{border-color:#e5484d!important;box-shadow:0 0 0 1px #e5484d}
 .plazo-aviso{margin:10px 0 0;padding:10px 12px;border-radius:10px;background:var(--soft);border:1px solid var(--line);font-size:12.5px;line-height:1.4;color:var(--muted)}
 .empty.vm{display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center}.empty.vm p{margin:0}
 .sizes{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:8px}
@@ -1500,10 +1501,60 @@ function envioNuevo(t){ const gratis=t.sub>(+TIENDA.gratisMas||Infinity), tope=+
   const ops=[['mty','Monterrey y área metropolitana','A domicilio'],['nacional','Paquetería económica','Resto de México · 3 a 6 días hábiles · con guía de rastreo'],['express','Paquetería express','Resto de México · 1 a 3 días hábiles · con guía de rastreo']];
   return '<p class="note" style="margin:0 0 8px">'+(gratis?'<b>Envío gratis:</b> en compras mayores a '+money(TIENDA.gratisMas)+(tope?' te cubrimos hasta '+money(tope)+' de tu envío; si escoges una opción más cara pagas solo la diferencia.':' tu envío va por nuestra cuenta.'):
       'Envío gratis en compras mayores a '+money(TIENDA.gratisMas)+(tope?' (te cubrimos hasta '+money(tope)+').':'.'))+'</p>'+
-    ops.map(o=>{ const c=costoEnvio(o[0]), paga=envioDe(t.sub,o[0]);
-      return '<label class="opt'+(entrega===o[0]?' on':'')+'"><input type="radio" name="ent" value="'+o[0]+'"'+(entrega===o[0]?' checked':'')+'><span><b>'+o[1]+'</b><small>'+o[2]+'</small></span>'+
+    ops.map(o=>{ const c=costoEnvio(o[0]), paga=envioDe(t.sub,o[0]), no=o[0]==='mty'&&/^\d{5}$/.test(dir.cp)&&!esNL(dir.cp);
+      return '<label class="opt'+(entrega===o[0]?' on':'')+'"'+(no?' style="opacity:.45"':'')+'><input type="radio" name="ent" value="'+o[0]+'"'+(entrega===o[0]?' checked':'')+(no?' disabled':'')+'><span><b>'+o[1]+'</b><small>'+(no?'Tu código postal no es de Nuevo León':o[2])+'</small></span>'+
         '<span style="margin-left:auto;font-weight:800;white-space:nowrap;font-size:14px">'+(gratis?(paga?money(paga)+s(c):'Gratis'+s(c)):money(c))+'</span></label>'; }).join('')+
-    '<p class="note" style="margin:0 0 10px">Pedidos grandes o zonas alejadas se cotizan.</p>'; }
+    '<p class="note" style="margin:0 0 10px">Pedidos grandes o zonas alejadas se cotizan.</p>'+formEnvio(); }
+
+/* ---------- dirección de envío (borrador): como Vaelite, pero empieza por el código postal y se acuerda de ti ---------- */
+// con el C.P. se llenan solos el estado y la lista de colonias; si no es de Nuevo León se quita "Monterrey a domicilio";
+// se guarda en este celular para la próxima compra y viaja dentro del link del pedido y del WhatsApp (lista para hacer la guía)
+let dir=Object.assign({tel:'',cp:'',col:'',ciudad:'',edo:'',calle:'',ext:'',int:'',ref:''},LS.get('dir',{})), coloniasCP=[];
+const DIR_K=['tel','cp','col','ciudad','edo','calle','ext','int','ref'];
+const ESTADOS=['Aguascalientes','Baja California','Baja California Sur','Campeche','Chiapas','Chihuahua','Ciudad de México','Coahuila','Colima','Durango','Estado de México','Guanajuato','Guerrero','Hidalgo','Jalisco','Michoacán','Morelos','Nayarit','Nuevo León','Oaxaca','Puebla','Querétaro','Quintana Roo','San Luis Potosí','Sinaloa','Sonora','Tabasco','Tamaulipas','Tlaxcala','Veracruz','Yucatán','Zacatecas'];
+const esNL=cp=>/^6[4-7]\d{3}$/.test(cp||'');
+const llano=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().trim();
+function estadoDe(s){ s=llano(s); if(/distrito federal|ciudad de mexico/.test(s)) return 'Ciudad de México'; if(s==='mexico'||s==='estado de mexico') return 'Estado de México';
+  return ESTADOS.slice().sort((a,b)=>b.length-a.length).find(e=>s===llano(e)||s.startsWith(llano(e)+' '))||''; }
+async function buscarCP(cp){
+  try{ const r=await fetch('https://api.zippopotam.us/mx/'+cp); if(!r.ok) throw 0; const ps=(await r.json()).places||[];
+    if(dir.cp!==cp) return; coloniasCP=[...new Set(ps.map(p=>p['place name']))].sort((a,b)=>a.localeCompare(b,'es'));
+    const edo=estadoDe(ps[0]&&ps[0].state); if(edo) dir.edo=edo; if(coloniasCP.length===1) dir.col=coloniasCP[0];
+    if(/^64/.test(cp)&&!dir.ciudad) dir.ciudad='Monterrey'; LS.set('dir',dir);
+  }catch(e){ coloniasCP=[]; }
+  if(!esNL(cp)&&entrega==='mty'){ entrega='nacional'; LS.set('entrega',entrega); toast('Tu código postal no es de Nuevo León: va por paquetería'); }
+  pintarBolsa(); enfocarDir(); }
+function enfocarDir(){ const el=[...document.querySelectorAll('#bolsaBody [data-dir],#bNombre')].find(x=>!x.value); if(el) el.focus({preventScroll:false}); }
+function formEnvio(){ const op=' <span style="font-weight:500;text-transform:none;letter-spacing:0;color:var(--muted)">(opcional)</span>';
+  const f=(k,label,attrs,opc)=>'<label class="lbl" style="display:block;margin-top:8px">'+label+(opc?op:'')+'<input class="in" data-dir="'+k+'" value="'+esc(dir[k]||'')+'" '+(attrs||'')+'></label>';
+  const sel=(k,label,ops,vacio)=>'<label class="lbl" style="display:block;margin-top:8px">'+label+'<select class="in" data-dir="'+k+'"><option value="">'+vacio+'</option>'+ops.map(o=>'<option'+(o===dir[k]?' selected':'')+'>'+esc(o)+'</option>').join('')+(k==='col'?'<option value="__otra">Otra colonia…</option>':'')+'</select></label>';
+  return '<p class="lbl" style="margin-top:14px">¿A dónde te lo mandamos?</p><p class="note" style="margin:0 0 4px">Escribe tu código postal y llenamos el estado y tu colonia.</p>'+
+    f('cp','Código postal','inputmode="numeric" maxlength="5" placeholder="64000" autocomplete="postal-code"')+
+    (coloniasCP.length>1?sel('col','Colonia',coloniasCP,'Elige tu colonia'):f('col','Colonia','autocomplete="address-level3"'))+
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">'+f('ciudad','Ciudad o municipio','autocomplete="address-level2"')+sel('edo','Estado',ESTADOS,'Elige')+'</div>'+
+    f('calle','Calle','autocomplete="address-line1"')+
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">'+f('ext','Núm. exterior','')+f('int','Núm. interior','placeholder="Depto 4"',true)+'</div>'+
+    f('ref','Referencias','maxlength="60" placeholder="Casa blanca, portón negro, entre qué calles"',true)+
+    '<p class="lbl" style="margin-top:14px">¿Quién lo recibe?</p>'+
+    '<label class="lbl" style="display:block;margin-top:8px">Nombre completo<input class="in" id="bNombre" value="'+esc(nombre)+'" placeholder="Como en tu INE (la paquetería lo puede pedir)" autocomplete="name"></label>'+
+    f('tel','Teléfono (WhatsApp)','inputmode="tel" maxlength="14" placeholder="10 dígitos" autocomplete="tel-national"')+
+    '<p class="note" style="margin:6px 0 10px">Guardamos tu dirección en este celular para tu próxima compra.</p>'; }
+const DIR_REQ=[['cp','código postal'],['col','colonia'],['ciudad','ciudad'],['edo','estado'],['calle','calle'],['ext','número exterior'],['tel','teléfono']];
+function faltaDir(){ const f=DIR_REQ.filter(([k])=>k==='cp'?!/^\d{5}$/.test(dir.cp):k==='tel'?String(dir.tel).replace(/\D/g,'').length<10:!String(dir[k]||'').trim());
+  if(!String(nombre||'').trim()) f.unshift(['nombre','nombre']); return f; }
+function revisarDir(){ const f=faltaDir(); if(!f.length) return true;
+  f.forEach(([k])=>{ const el=k==='nombre'?$('#bNombre'):document.querySelector('#bolsaBody [data-dir="'+k+'"]'); if(el) el.classList.add('falta'); });
+  const el=document.querySelector('#bolsaBody .in.falta'); if(el) el.scrollIntoView({block:'center',behavior:'smooth'});
+  toast('Te falta: '+f.map(x=>x[1]).join(', ')); return false; }
+const dirLlena=()=>/^\d{5}$/.test(dir.cp)&&!!String(dir.calle||'').trim();
+const dirTexto=d=>[[d.calle,d.ext,d.int?'int. '+d.int:''].filter(Boolean).join(' '),d.col,'C.P. '+d.cp,d.ciudad,d.edo].filter(x=>String(x||'').trim()).join(', ')+(d.ref?'. Ref: '+d.ref:'');
+$('#ovBolsa').addEventListener('input',e=>{ const k=e.target.dataset&&e.target.dataset.dir; if(!k||e.target.tagName==='SELECT') return;
+  let v=e.target.value; if(k==='cp'){ v=v.replace(/\D/g,'').slice(0,5); if(e.target.value!==v) e.target.value=v; }
+  const antes=dir[k]; dir[k]=v; LS.set('dir',dir); e.target.classList.remove('falta'); actualizarPedido();
+  if(k==='cp'&&v.length===5&&v!==antes){ dir.col=''; coloniasCP=[]; buscarCP(v); } });
+$('#ovBolsa').addEventListener('change',e=>{ const k=e.target.dataset&&e.target.dataset.dir; if(!k||e.target.tagName!=='SELECT') return;
+  if(e.target.value==='__otra'){ coloniasCP=[]; dir.col=''; LS.set('dir',dir); pintarBolsa(); const c=document.querySelector('#bolsaBody [data-dir="col"]'); if(c) c.focus(); return; }
+  dir[k]=e.target.value; LS.set('dir',dir); e.target.classList.remove('falta'); actualizarPedido(); });
 // en la bolsa, con tarjeta: cuánto paga hoy (si hay algo sobre pedido)
 function bolsaTarjeta(){ const c=cobroTarjeta();
   return (c.sp>0?'<p class="lbl" style="margin-top:6px">¿Cuánto pagas hoy?</p>'+
@@ -1519,7 +1570,7 @@ function totalesTarjeta(){ const c=cobroTarjeta();
 $('#ovBolsa').addEventListener('change',e=>{
   if(e.target.name==='phoy'){ pagoHoy=e.target.value; LS.set('pagoHoy',pagoHoy); pintarBolsa(); } });
 document.addEventListener('click',e=>{ const b=e.target.closest('#btnTarjeta'); if(!b) return; e.preventDefault();
-  const c=cobroTarjeta(); const d=pedidoParaCobro('pedido'); d.cobro=c.cobro; irAPagar(d); });
+  if(!revisarDir()) return; const c=cobroTarjeta(); const d=pedidoParaCobro('pedido'); d.cobro=c.cobro; irAPagar(d); });
 
 function pintarBolsa(){
   if(!bolsa.length){ $('#bolsaBody').innerHTML='<p class="empty">Tu bolsa está vacía.</p>'; $('#bolsaFoot').innerHTML='<button class="btn full" data-close>Seguir viendo</button>'; return; }
@@ -1535,7 +1586,7 @@ function pintarBolsa(){
     (tarjetaOn()?[['transferencia','Transferencia o depósito','A nuestra cuenta BBVA (transferencia, o depósito en OXXO o en banco) · sin comisión'],['tarjeta','Tarjeta de débito o crédito','Por Mercado Pago · se suma la comisión de la tarjeta · si quieres a meses, los escoges ahí']]:
     [['transferencia','Transferencia',''],['oxxo','Depósito en efectivo','']]).map(o=>'<label class="opt'+(pago===o[0]?' on':'')+'"><input type="radio" name="pag" value="'+o[0]+'"'+(pago===o[0]?' checked':'')+'><span><b>'+o[1]+'</b>'+(o[2]?'<small>'+o[2]+'</small>':'')+'</span></label>').join('')+
     (pago==='tarjeta'?bolsaTarjeta():pago!=='efectivo'?'<details style="margin:4px 0 10px"><summary style="cursor:pointer;font-weight:700;font-size:14px">Ver datos para pagar</summary><div style="margin-top:10px">'+pagoHTML()+'</div></details>':'')+
-    '<label class="lbl" style="display:block">Tu nombre <span style="font-weight:500;text-transform:none;letter-spacing:0;color:var(--muted)">(opcional)</span><input class="in" id="bNombre" value="'+esc(nombre)+'" placeholder="Para saber quién pide" autocomplete="name"></label>'+
+    (tarjetaOn()?'':'<label class="lbl" style="display:block">Tu nombre <span style="font-weight:500;text-transform:none;letter-spacing:0;color:var(--muted)">(opcional)</span><input class="in" id="bNombre" value="'+esc(nombre)+'" placeholder="Para saber quién pide" autocomplete="name"></label>')+
     '<div style="margin-top:14px"><div class="tot"><span>Productos ('+bolsa.length+')</span><span>'+money(t.sub)+'</span></div>'+
     '<div class="tot"><span>Envío</span><span>'+(t.env?money(t.env):'Gratis')+'</span></div>'+
     '<div class="tot big"><span>Total</span><span>'+money(t.tot)+'</span></div>'+
@@ -1577,7 +1628,7 @@ const baseURL=()=>location.origin+location.pathname;
 // el pedido completo cabe en un link: #pedido=folio~entrega~pago~nombre!prenda~color~talla~precio,...
 // (el precio va en el link para ver siempre el que vio el cliente)
 function linkPedido(){ const n=(($('#bNombre')||{}).value||nombre||'').trim();
-  return baseURL()+'#pedido='+[folioPedido(),ENT_COD[entrega]||'m',pago==='oxxo'?'o':pago==='tarjeta'?(pagoHoy==='todo'?'k':'c'):'t',enc(n)].join('~')+'!'+bolsa.map(x=>[x.id,enc(x.color||''),enc(x.talla||''),Math.round(+x.precio||0)].join('~')).join(','); }
+  return baseURL()+'#pedido='+[folioPedido(),ENT_COD[entrega]||'m',pago==='oxxo'?'o':pago==='tarjeta'?(pagoHoy==='todo'?'k':'c'):'t',enc(n)].join('~')+'!'+bolsa.map(x=>[x.id,enc(x.color||''),enc(x.talla||''),Math.round(+x.precio||0)].join('~')).join(',')+(tarjetaOn()&&dirLlena()?'!'+DIR_K.map(k=>enc(String(dir[k]||'').replace(/[~!]/g,' '))).join('~'):''); }
 // el mensaje: número de pedido, una línea por prenda, total, anticipo (en negritas en WhatsApp) y el link con fotos al final
 // fecha límite para liquidar: el mismo día del mes siguiente (3 nov → 3 dic); si ese mes no tiene ese día, el último del mes (31 ene → 28 feb)
 function fechaLimite(hoy){ const d=hoy||new Date(), f=new Date(d.getFullYear(),d.getMonth()+1,1), ult=new Date(f.getFullYear(),f.getMonth()+1,0).getDate(); f.setDate(Math.min(d.getDate(),ult)); return f; }
@@ -1588,6 +1639,7 @@ function msgLink(){ const t=totales();
     '\n*Se aparta con: '+money(t.hoy)+'*'+
     // vigencia (solo con prendas sobre pedido): 1 mes desde hoy para liquidar; si no, la prenda se pone a la venta
     (bolsa.some(x=>x.sobrePedido)?'\n\nTienes *1 mes* para liquidar, hasta el *'+fechaLimite().toLocaleDateString('es-MX',{day:'numeric',month:'long'})+'*. Por lo regular tu pedido llega a Monterrey en unas 2 semanas y te avisamos por aquí. Si no se liquida en ese plazo, el pedido vence y la prenda se pone a la venta.':'')+
+    (tarjetaOn()&&dirLlena()?'\n\n*Enviar a:* '+[($('#bNombre')||{}).value||nombre,dir.tel].filter(Boolean).join(' · ')+'\n'+dirTexto(dir):'')+
     '\n\nVer pedido con fotos:\n'+linkPedido(); }
 function copiar(t){ if(!(navigator.clipboard&&navigator.clipboard.writeText)){ copiarViejo(t); return; }
   try{ navigator.clipboard.writeText(t).then(()=>toast('Pedido copiado: pégalo en el chat de Instagram'),()=>copiarViejo(t)); }catch(err){ copiarViejo(t); } }
@@ -1595,7 +1647,9 @@ document.addEventListener('click',e=>{ const b=e.target.closest('[data-env="2"]'
 
 // al abrir un link de pedido: se ve el pedido armado con fotos
 function verPedido(h){
-  const [cab,its]=h.split('!'); const [fol,ent,pag,nom]=(cab||'').split('~');
+  const [cab,its,dirS]=h.split('!'); const [fol,ent,pag,nom]=(cab||'').split('~');
+  // dirección de envío (si el cliente la llenó en la bolsa): se ve con botón para copiarla y hacer la guía
+  const dd=dirS?Object.fromEntries(DIR_K.map((k,i)=>[k,dec((dirS.split('~')[i])||'')])):null;
   const items=(its||'').split(',').filter(Boolean).map(s=>{ const [id,col,tal,pre]=s.split('~'); const p=PT.find(x=>x.id===id); const color=dec(col||''), talla=dec(tal||'');
     const c=p?((p.colores||[]).find(x=>x.nombre===color)||(p.colores||[])[0]||{}):{};
     // el precio que vio el cliente (si el link es viejo y no lo trae, el de hoy)
@@ -1605,6 +1659,8 @@ function verPedido(h){
   const inmP=items.filter(x=>x.p&&!sobrePedido(x.p)).reduce((a,x)=>a+x.precio,0), hoy=pag==='k'?sub+env:pag==='c'?inmP+anticipoDe(sub-inmP):anticipoDe(sub);
   $('#pdTit').textContent='Pedido '+(fol||'');
   $('#pdBody').innerHTML=(nom?'<p class="lbl" style="margin:0 0 6px">Cliente: <span style="text-transform:none;letter-spacing:0;font-weight:600">'+esc(dec(nom))+'</span></p>':'')+
+    (dd&&dd.cp?'<div class="pay" style="margin:0 0 12px"><b>Enviar a</b><p style="margin:6px 0 0;font-size:14px;line-height:1.45">'+esc([dec(nom||''),dd.tel].filter(Boolean).join(' · '))+'<br>'+esc(dirTexto(dd))+'</p>'+
+      '<div class="row" style="margin-top:8px"><span>Para la guía</span><button class="copy" data-copy="'+esc([dec(nom||''),dd.tel,dirTexto(dd)].filter(Boolean).join('\n'))+'">Copiar dirección</button></div></div>':'')+
     items.map(x=>'<div class="it">'+(x.foto?'<img src="'+esc(x.foto)+'" alt="">':'<img alt="">')+'<div><b>'+esc(x.p?(x.p.codigo?x.p.codigo+' · ':'')+x.p.nombre:'Prenda que ya no está en la tienda')+'</b><small>'+esc([x.p&&x.p.marca,x.color,x.talla?'Talla '+x.talla:'',x.p&&etiqueta(x.p)[1]].filter(Boolean).join(' · '))+'</small><p class="p">'+money(x.precio)+'</p></div><span></span></div>').join('')+
     '<div style="margin-top:14px"><div class="tot"><span>Productos ('+items.length+')</span><span>'+money(sub)+'</span></div>'+
     '<div class="tot"><span>Envío '+nombreEnvio(ENT_DE[ent]||'mty')+'</span><span>'+(env?money(env):'Gratis')+'</span></div>'+
@@ -1689,7 +1745,7 @@ $('#ovBolsa').addEventListener('change',e=>{
   if(e.target.name==='ent'){ entrega=e.target.value; if(entrega!=='mty'&&pago==='efectivo') pago='transferencia'; LS.set('entrega',entrega); LS.set('pago',pago); pintarBolsa(); }
   if(e.target.name==='pag'){ pago=e.target.value; LS.set('pago',pago); pintarBolsa(); }
 });
-$('#ovBolsa').addEventListener('input',e=>{ if(e.target.id==='bNombre'){ nombre=e.target.value; LS.set('nombre',nombre); actualizarPedido(); } });
+$('#ovBolsa').addEventListener('input',e=>{ if(e.target.id==='bNombre'){ nombre=e.target.value; LS.set('nombre',nombre); e.target.classList.remove('falta'); actualizarPedido(); } });
 $('#btnBolsa').addEventListener('click',()=>{ pintarBolsa(); abrir('ovBolsa'); });
 
 /* ---------- arranque ---------- */
