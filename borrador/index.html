@@ -675,12 +675,12 @@ const TIENDA={
     {banco:'BBVA',clabe:'012580015327177407',tarjeta:'4815 1630 4201 6728'}
   ],
   // PAGO CON TARJETA (Mercado Pago: débito y crédito, sin OXXO). La comisión de Mercado Pago la paga el cliente.
-  // Por ahora solo se ve en el borrador; activo:true la prende en la tienda real.
+  // Activo en la tienda real desde el 16-dic-2026 (activo:false lo deja solo en el borrador).
   // servidor = dirección del cobrador (servidor-pagos/); vacío = MODO PRUEBA, no cobra nada.
   // pct + fijo (+ IVA) = comisión de Mercado Pago (CONFIRMAR con tu cuenta). Los meses los escoge el cliente dentro de
   // Mercado Pago y los intereses los paga él directo (meses CON intereses); a ti no te cuestan.
-  tarjeta:{activo:false, servidor:'https://dealer-pagos.8szjvm8znm.workers.dev', pct:3.49, fijo:4, iva:16},
-  // ENVÍOS nuevos (por ahora solo en el borrador, junto con la tarjeta): FedEx o Estafeta y DHL.
+  tarjeta:{activo:true, servidor:'https://dealer-pagos.8szjvm8znm.workers.dev', pct:3.49, fijo:4, iva:16},
+  // ENVÍOS nuevos (van junto con la tarjeta): FedEx o Estafeta y DHL.
   // Arriba de gratisMas el envío es gratis (envioTope 0 = sin tope); zonas extendidas o paquetes muy grandes se cotizan aparte
   envioFedex:170, envioExpress:250, envioTope:0
 };
