@@ -1,5 +1,5 @@
 // COBRADOR DE DEALER SPORTS MX (Cloudflare Worker, plan gratis)
-// Crea el cobro en Mercado Pago (Checkout Pro) y dice cuánto ya pagó un pedido con tarjeta.
+// Crea el cobro en Mercado Pago (Checkout Pro, API de Orders) y dice cuánto ya pagó un pedido con tarjeta.
 // La llave de Mercado Pago NO va aquí: se guarda en Cloudflare como secreto MP_TOKEN (la pones tú).
 //
 //   POST /cobro   {tipo:"pedido"|"resto", folio, hash, modo?, nombre?, entrega?}  → {url}
@@ -56,11 +56,30 @@ function revisar(items, d) {
   return { sub, inm, sp: sub - inm };
 }
 
+// llamada a Mercado Pago con tu llave
+async function mp(ruta, env, opt) {
+  opt = opt || {};
+  return fetch('https://api.mercadopago.com' + ruta, { ...opt, headers: { Authorization: 'Bearer ' + env.MP_TOKEN, 'Content-Type': 'application/json', ...(opt.headers || {}) } });
+}
+
+// lo que ya entró con tarjeta para este folio (sin la comisión: solo lo que cuenta para el pedido)
+// API de Orders: cada cobro lleva 2 renglones (external_code 'pedido' y 'comision'); se suma solo 'pedido' de las órdenes pagadas.
+// La búsqueda pide un rango de máximo 30 días: se revisan los últimos 90 días en 3 tramos.
 async function pagadoDe(folio, env) {
-  // lo que ya entró con tarjeta para este folio (sin la comisión: solo lo que cuenta para el pedido)
-  const r = await fetch('https://api.mercadopago.com/v1/payments/search?external_reference=' + encodeURIComponent(folio) + '&status=approved&limit=50', { headers: { Authorization: 'Bearer ' + env.MP_TOKEN } });
-  const j = await r.json();
-  return (j.results || []).reduce((a, p) => a + (+(p.metadata && p.metadata.neto) || 0), 0);
+  const DIA = 864e5, ahora = Date.now(), ids = new Set();
+  for (let i = 0; i < 3; i++) {
+    const fin = new Date(ahora - i * 30 * DIA + (i ? 0 : 60000)).toISOString(), ini = new Date(ahora - (i + 1) * 30 * DIA).toISOString();
+    const r = await mp('/v1/orders?external_reference=' + encodeURIComponent(folio) + '&begin_date=' + ini + '&end_date=' + fin + '&limit=50', env);
+    const j = await r.json().catch(() => ({}));
+    (j.data || []).filter(o => o.status === 'processed').forEach(o => ids.add(o.id));
+  }
+  let total = 0;
+  for (const id of ids) {
+    const o = await (await mp('/v1/orders/' + id, env)).json().catch(() => ({}));
+    if (o.status !== 'processed') continue;
+    total += (o.items || []).filter(x => x.external_code === 'pedido').reduce((a, x) => a + (+x.unit_price || 0) * (+x.quantity || 1), 0);
+  }
+  return total;
 }
 
 export default {
@@ -94,19 +113,32 @@ export default {
         }
         const cobro = conComision(neto);
         const vuelta = TIENDA + '/' + (b.borrador ? 'borrador/' : '') + '?pago=';
-        const pref = {
-          items: [{ id: b.folio, title: concepto + ' · DEALER SPORTS MX', quantity: 1, currency_id: 'MXN', unit_price: cobro }],
+        // Checkout Pro con la API de Orders: el cliente ve 2 renglones (su pedido y la comisión de Mercado Pago)
+        const pesos = n => (Math.round(n * 100) / 100).toFixed(2);
+        const orden = sinTipos => ({
+          type: 'online', processing_mode: 'manual', capture_mode: 'automatic_async',
+          total_amount: pesos(cobro),
           external_reference: b.folio,
-          metadata: { folio: b.folio, tipo: b.tipo, neto },
-          payment_methods: { excluded_payment_types: [{ id: 'ticket' }, { id: 'atm' }], installments: 12 }, // hasta 12 meses (con intereses, los paga el cliente)
-          back_urls: { success: vuelta + 'ok', pending: vuelta + 'espera', failure: vuelta + 'error' },
-          auto_return: 'approved',
-          statement_descriptor: 'DEALERSPORTSMX',
-        };
-        const r = await fetch('https://api.mercadopago.com/checkout/preferences', { method: 'POST', headers: { Authorization: 'Bearer ' + env.MP_TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify(pref) });
-        const j = await r.json();
-        if (!r.ok || !j.init_point) return json({ error: 'Mercado Pago no respondió, intenta otra vez' }, 502, origen);
-        return json({ url: j.init_point, cobro }, 200, origen);
+          description: concepto + ' · DEALER SPORTS MX',
+          items: [
+            { title: concepto, quantity: 1, unit_price: pesos(neto), external_code: 'pedido' },
+            { title: 'Comisión de Mercado Pago', quantity: 1, unit_price: pesos(cobro - neto), external_code: 'comision' },
+          ],
+          config: {
+            statement_descriptor: 'DEALERSPORTSMX',
+            online: { success_url: vuelta + 'ok', pending_url: vuelta + 'espera', failure_url: vuelta + 'error', auto_return: 'approved' },
+            // sin OXXO ni efectivo; hasta 12 meses (con intereses, los paga el cliente)
+            payment_method: { not_allowed_types: sinTipos, max_installments: 12 },
+          },
+        });
+        let r, j = {};
+        for (const sinTipos of [['ticket', 'atm'], ['ticket']]) { // si Mercado Pago no reconoce 'atm', se intenta solo sin 'ticket'
+          r = await mp('/v1/orders', env, { method: 'POST', headers: { 'X-Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify(orden(sinTipos)) });
+          j = await r.json().catch(() => ({}));
+          if (r.ok && j.checkout_url) break;
+        }
+        if (!r.ok || !j.checkout_url) return json({ error: 'Mercado Pago no respondió, intenta otra vez', detalle: j.message || j.errors || '' }, 502, origen);
+        return json({ url: j.checkout_url, cobro }, 200, origen);
       }
       return json({ error: 'No encontrado' }, 404, origen);
     } catch (e) {

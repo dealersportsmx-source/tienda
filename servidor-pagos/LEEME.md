@@ -10,7 +10,7 @@ servidor (`worker.js`) la guarda y crea el cobro. Corre gratis en Cloudflare Wor
 
 ## Pasos (los hacemos juntos, punto por punto)
 1. **Tú:** cuenta de vendedor en Mercado Pago, y en "Tus integraciones" crear una aplicación
-   (Checkout Pro). Ahí salen las **credenciales de prueba** y las de **producción**.
+   (Checkout Pro, tipo de API: **API de Orders**). Ahí salen las **credenciales de prueba** y las de **producción**.
 2. **Tú:** cuenta gratis en Cloudflare, crear un Worker y pegar `worker.js`.
 3. **Tú:** en el Worker, Settings → Variables → **Secret** `MP_TOKEN` = tu Access Token
    (primero el de **prueba**). Nadie más la escribe.
