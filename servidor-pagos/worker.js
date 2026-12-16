@@ -64,7 +64,7 @@ async function mp(ruta, env, opt) {
 
 // lo que ya entró con tarjeta para este folio (sin la comisión: solo lo que cuenta para el pedido)
 // API de Orders: cada cobro lleva 2 renglones (external_code 'pedido' y 'comision'); se suma solo 'pedido' de las órdenes pagadas.
-// La búsqueda pide un rango de máximo 30 días: se revisan los últimos 90 días en 3 tramos.
+// La búsqueda pide un rango de máximo 1 mes: se revisan los últimos 87 días en 3 tramos de 29.
 const fecha = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
 // sin la comisión: si Mercado Pago no regresa los renglones, se saca de lo cobrado quitando la comisión
 function netoDeOrden(o) {
@@ -77,7 +77,7 @@ function netoDeOrden(o) {
 async function pagadoDe(folio, env, diag) {
   const DIA = 864e5, ahora = Date.now(), ids = new Set();
   for (let i = 0; i < 3; i++) {
-    const fin = fecha(ahora - i * 30 * DIA + (i ? 0 : 60000)), ini = fecha(ahora - (i + 1) * 30 * DIA);
+    const fin = fecha(ahora + 60000 - i * 29 * DIA), ini = fecha(ahora + 60000 - (i + 1) * 29 * DIA); // tramos de 29 días (el máximo es 1 mes)
     const r = await mp('/v1/orders?external_reference=' + encodeURIComponent(folio) + '&begin_date=' + ini + '&end_date=' + fin + '&limit=50', env);
     const j = await r.json().catch(() => ({}));
     if (diag) diag.push({ busqueda: i, http: r.status, error: j.message || j.errors || undefined, ordenes: (j.data || []).map(o => ({ id: o.id, status: o.status, detalle: o.status_detail, pagado: o.total_paid_amount })) });
