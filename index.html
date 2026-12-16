@@ -1674,14 +1674,20 @@ function verPedido(h){
 // en el link del pedido: cuánto lleva pagado y botón para pagar lo que falta (tarjeta o transferencia)
 // el servidor le pregunta a Mercado Pago lo que ya entró con tarjeta para ese folio; sin servidor (modo prueba) se supone que ya dio el anticipo
 let pdCtx=null;
+// cada pago con tarjeta: fecha y hora, qué se pagó, tarjeta y meses
+const MARCA_TARJ={visa:'Visa',master:'Mastercard',amex:'American Express',debvisa:'Visa débito',debmaster:'Mastercard débito',carnet:'Carnet'};
+function listaPagos(pagos){ if(!pagos||!pagos.length) return '';
+  return '<div style="margin:4px 0 8px;font-size:13px;color:var(--muted)">'+pagos.map(p=>{ const f=p.fecha?new Date(p.fecha):null;
+    return '<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0"><span>'+esc([f?f.toLocaleDateString('es-MX',{day:'numeric',month:'short'})+', '+f.toLocaleTimeString('es-MX',{hour:'numeric',minute:'2-digit'}):'',
+      {anticipo:'Anticipo',completo:'Pago completo',resto:'Resto'}[p.tipo]||'Pago',(MARCA_TARJ[p.tarjeta]||p.tarjeta||'')+(p.meses>1?' a '+p.meses+' meses':'')].filter(Boolean).join(' · '))+'</span><span>'+money(p.neto)+'</span></div>'; }).join('')+'</div>'; }
 async function pintarPagoPedido(ctx){ pdCtx=ctx; const box=$('#pdPago'); if(!box) return; const t=TIENDA.tarjeta;
   let pagado=null; box.innerHTML='<p class="note">Revisando tus pagos…</p>';
-  if(t.servidor){ try{ const r=await fetch(t.servidor.replace(/\/$/,'')+'/estado?folio='+encodeURIComponent(ctx.folio)); const j=await r.json(); pagado=+j.pagado||0; }catch(e){ pagado=null; } }
+  if(t.servidor){ try{ const r=await fetch(t.servidor.replace(/\/$/,'')+'/estado?folio='+encodeURIComponent(ctx.folio)); const j=await r.json(); pagado=+j.pagado||0; ctx.pagos=j.pagos||[]; }catch(e){ pagado=null; } }
   else pagado=ctx.anticipo; // modo prueba
   ctx.pagado=pagado; const falta=pagado==null?null:Math.max(0,ctx.total-pagado); ctx.falta=falta;
   box.innerHTML='<p class="lbl" style="margin-top:16px">Tu pago</p>'+
     (pagado==null?'<p class="note">No pudimos revisar tus pagos ahorita. Si ya pagaste, mándanos tu comprobante por WhatsApp.</p>':
-    '<div class="tot"><span>Ya pagaste'+(t.servidor?' con tarjeta':' (ejemplo, modo prueba)')+'</span><span>'+money(pagado)+'</span></div>'+
+    '<div class="tot"><span>Ya pagaste'+(t.servidor?' con tarjeta':' (ejemplo, modo prueba)')+'</span><span>'+money(pagado)+'</span></div>'+listaPagos(ctx.pagos)+
     (falta>0?'<div class="tot apt-tot"><span>Te falta</span><span>'+money(falta)+'</span></div>'+
       '<div class="tot" style="margin-top:10px"><span>Comisión de Mercado Pago</span><span>'+money(conComision(falta)-falta)+'</span></div>'+
       '<button type="button" class="btn full" id="btnResto">Pagar '+money(conComision(falta))+' con tarjeta</button>'+
