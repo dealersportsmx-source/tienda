@@ -1620,7 +1620,7 @@ function pintarBolsa(){
       '<p class="plazo-aviso">Tienes 30 días a partir de tu orden para liquidar. Si no se liquida, el pedido se cancela y el anticipo no es reembolsable.</p>':''))+'</div>';
   // con tarjeta: un botón que abre Mercado Pago (el pedido igual se puede mandar por WhatsApp)
   if(pago==='tarjeta'){ const c=cobroTarjeta();
-    $('#bolsaFoot').innerHTML='<button type="button" class="btn full" id="btnTarjeta">Pagar con tarjeta · '+money(c.cobro)+'</button>'+
+    $('#bolsaFoot').innerHTML='<p class="note" style="text-align:center;margin:0 0 8px">Al continuar, aceptas que te contactemos sobre este pedido.</p><button type="button" class="btn full" id="btnTarjeta">Pagar con tarjeta · '+money(c.cobro)+'</button>'+
       '<p class="note" style="text-align:center">🔒 Pago seguro con Mercado Pago. Los datos de tu tarjeta los recibe solo Mercado Pago; nosotros no los vemos ni los guardamos.</p>'+
       '<a class="btn o full" id="btnPedir" target="_blank" rel="noopener" style="margin-top:8px">Mejor pedir por WhatsApp</a>';
     actualizarPedido(); return; }

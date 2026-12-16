@@ -304,7 +304,7 @@ async function avisosPendientes(env, p) {
   const abierto = (p.cobros || []).filter(c => c.estado !== 'processed' && ahora - Date.parse(c.creado) > 40 * 60000).pop();
   if (abierto && !pagadoDe(p) && !av.abandono) {
     const its = prendas(p, await datosCache().catch(() => null));
-    await telegram(env, '⚠️ <b>Pago sin terminar · ' + h(p.folio) + '</b>\nAbrió el pago de ' + money(abierto.cobro) + ' (' + (TIPO_TXT[abierto.tipo] || '') + ') el ' + h(hora(abierto.creado)) + ' y no lo completó. Escríbele para ayudarle a terminar su compra.\n\n' + resumenTG(p, its));
+    await telegram(env, '⚠️ <b>Pago sin terminar · ' + h(p.folio) + '</b>\nAbrió el pago de ' + money(abierto.cobro) + ' (' + (TIPO_TXT[abierto.tipo] || '') + ') el ' + h(hora(abierto.creado)) + ' y no lo completó. Aceptó que lo contacten sobre este pedido: si quieres, escríbele una sola vez desde tu app Pedidos.\n\n' + resumenTG(p, its));
     av.abandono = new Date().toISOString(); cambio = true;
   }
   // saldo pendiente: ya llegó y no ha liquidado → recordatorio a los 3 y a los 7 días
