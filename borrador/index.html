@@ -1304,6 +1304,8 @@ function ir(g,desdeHistorial){
   if(g==='contacto'){ abrir('ovContacto'); return; }
   if(g==='rastrear'){ abrir('ovRastreo'); setTimeout(()=>{ const f=$('#rsFolio'); if(f&&!f.value) f.focus(); },50); return; }
   if(g==='pago'){ pintarPago(); abrir('ovPago'); return; }
+  // banner que lleva a una prenda (x:id); si ya no está en la tienda, abre Entrega inmediata
+  if(g.startsWith('x:')){ const id=g.slice(2); if(prenda(id)) abrirProducto(id); else ir('disponibles',desdeHistorial); return; }
   if(g==='inicio'){ modo(true); window.scrollTo(0,0); if(!desdeHistorial&&vistaActual!=='inicio') try{ history.pushState({ir:'inicio'},'',location.pathname+location.search); }catch(e){} vistaActual='inicio'; return; }
   // cada opción empieza limpia (el orden se queda como lo dejaste)
   fPre=''; fCol=''; fEstado=''; fPrecio=''; fTalla=''; fTipos.clear(); cat=''; vista=''; fMarca=''; linea='';
