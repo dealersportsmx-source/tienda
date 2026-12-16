@@ -1556,14 +1556,14 @@ $('#ovBolsa').addEventListener('change',e=>{ const k=e.target.dataset&&e.target.
   dir[k]=e.target.value; LS.set('dir',dir); e.target.classList.remove('falta'); actualizarPedido(); });
 // en la bolsa, con tarjeta: cuánto paga hoy (si hay algo sobre pedido)
 function bolsaTarjeta(){ const c=cobroTarjeta();
-  return (c.sp>0?'<p class="lbl" style="margin-top:6px">¿Cuánto pagas hoy?</p>'+
-    [['anticipo','Apartar con el '+(+TIENDA.anticipo||0)+' %',(c.inm>0?'Lo de entrega inmediata completo y lo sobre pedido con anticipo':'Lo sobre pedido con anticipo')+' · el resto cuando llegue'],
-     ['todo','Pagar todo de una','Ya no pagas nada cuando llegue']].map(o=>'<label class="opt'+(pagoHoy===o[0]?' on':'')+'"><input type="radio" name="phoy" value="'+o[0]+'"'+(pagoHoy===o[0]?' checked':'')+'><span><b>'+o[1]+'</b><small>'+o[2]+'</small></span></label>').join(''):'')+
+  return (c.sp>0?'<p class="lbl" style="margin-top:6px">¿Cómo deseas pagar?</p>'+
+    [['anticipo','Aparta tus productos con el '+(+TIENDA.anticipo||0)+' % de anticipo',(c.inm>0?'Los productos de entrega inmediata se pagan completos. ':'')+'El resto se liquida cuando llegue tu pedido.'],
+     ['todo','Pago completo','Liquidas tu pedido hoy y no queda saldo pendiente.']].map(o=>'<label class="opt'+(pagoHoy===o[0]?' on':'')+'"><input type="radio" name="phoy" value="'+o[0]+'"'+(pagoHoy===o[0]?' checked':'')+'><span><b>'+o[1]+'</b><small>'+o[2]+'</small></span></label>').join(''):'')+
     '<p class="note" style="margin:4px 0 10px">¿A meses? Los escoges en Mercado Pago al pagar con tu tarjeta de crédito; los intereses los pone Mercado Pago o tu banco.</p>'; }
 function totalesTarjeta(){ const c=cobroTarjeta();
   return '<div class="tot" style="margin-top:10px"><span>Pagas hoy</span><span>'+money(c.neto)+'</span></div>'+
     '<div class="tot"><span>Comisión de Mercado Pago</span><span>'+money(c.comision)+'</span></div>'+
-    '<p class="note" style="margin:0 0 6px">Es lo que cobra Mercado Pago por pagar con tarjeta. Si pagas por transferencia no hay comisión.</p>'+
+    '<p class="note" style="margin:0 0 6px">Es lo que cobra Mercado Pago por pagar con tarjeta.</p>'+
     '<div class="tot apt-tot"><span>Total hoy con tarjeta</span><span>'+money(c.cobro)+'</span></div>'+
     (c.resto>0?'<div class="tot"><span>Liquidas al llegar</span><span>'+money(c.resto)+'</span></div>'+
       '<p class="plazo-aviso"><b>¿Cómo pago el resto?</b> Cuando llegue tu pedido te avisamos por WhatsApp y te mandamos el link de tu pedido. Ahí pagas lo que falta con tarjeta o por transferencia. Tienes 30 días a partir de tu orden para liquidar; si no se liquida, el pedido se cancela y el anticipo no es reembolsable.</p>':''); }
@@ -1583,7 +1583,7 @@ function pintarBolsa(){
     (t.env===0?'<p class="note" style="margin:0 0 8px;font-weight:700">Envío gratis en compras mayores a '+money(TIENDA.gratisMas)+'.</p>':'')+
     [['mty','Monterrey y área metropolitana, a domicilio','$'+TIENDA.envioMty],['nacional','Envío a otra ciudad','Por paquetería · $'+TIENDA.envioNacional+' (pedidos grandes o zonas alejadas se cotizan)']].map(o=>'<label class="opt'+(entrega===o[0]?' on':'')+'"><input type="radio" name="ent" value="'+o[0]+'"'+(entrega===o[0]?' checked':'')+'><span><b>'+o[1]+'</b><small>'+o[2]+'</small></span></label>').join(''))+
     '<p class="lbl">Forma de pago</p>'+
-    (tarjetaOn()?[['transferencia','Transferencia o depósito','A nuestra cuenta BBVA (transferencia, o depósito en OXXO o en banco) · sin comisión'],['tarjeta','Tarjeta de débito o crédito','Por Mercado Pago · se suma la comisión de la tarjeta · si quieres a meses, los escoges ahí']]:
+    (tarjetaOn()?[['transferencia','Transferencia o depósito','A nuestra cuenta BBVA (transferencia, o depósito en OXXO o en banco) · sin comisión'],['tarjeta','Tarjeta de débito o crédito','Por Mercado Pago. Se suma la comisión de la tarjeta; si deseas meses, los eliges ahí.']]:
     [['transferencia','Transferencia',''],['oxxo','Depósito en efectivo','']]).map(o=>'<label class="opt'+(pago===o[0]?' on':'')+'"><input type="radio" name="pag" value="'+o[0]+'"'+(pago===o[0]?' checked':'')+'><span><b>'+o[1]+'</b>'+(o[2]?'<small>'+o[2]+'</small>':'')+'</span></label>').join('')+
     (pago==='tarjeta'?bolsaTarjeta():pago!=='efectivo'?'<details style="margin:4px 0 10px"><summary style="cursor:pointer;font-weight:700;font-size:14px">Ver datos para pagar</summary><div style="margin-top:10px">'+pagoHTML()+'</div></details>':'')+
     (tarjetaOn()?'':'<label class="lbl" style="display:block">Tu nombre <span style="font-weight:500;text-transform:none;letter-spacing:0;color:var(--muted)">(opcional)</span><input class="in" id="bNombre" value="'+esc(nombre)+'" placeholder="Para saber quién pide" autocomplete="name"></label>')+
