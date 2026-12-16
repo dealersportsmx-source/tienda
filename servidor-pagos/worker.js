@@ -65,19 +65,30 @@ async function mp(ruta, env, opt) {
 // lo que ya entró con tarjeta para este folio (sin la comisión: solo lo que cuenta para el pedido)
 // API de Orders: cada cobro lleva 2 renglones (external_code 'pedido' y 'comision'); se suma solo 'pedido' de las órdenes pagadas.
 // La búsqueda pide un rango de máximo 30 días: se revisan los últimos 90 días en 3 tramos.
-async function pagadoDe(folio, env) {
+const fecha = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+// sin la comisión: si Mercado Pago no regresa los renglones, se saca de lo cobrado quitando la comisión
+function netoDeOrden(o) {
+  const its = o.items || [];
+  const ped = its.filter(x => x.external_code === 'pedido' || (x.external_code !== 'comision' && !/comisi/i.test(x.title || '')));
+  if (ped.length) return ped.reduce((a, x) => a + (+x.unit_price || 0) * (+x.quantity || 1), 0);
+  const iva = 1 + TARJETA.iva / 100, pagado = +o.total_paid_amount || +o.total_amount || 0;
+  return pagado > 0 ? Math.floor(pagado * (1 - TARJETA.pct / 100 * iva) - TARJETA.fijo * iva + 0.5) : 0;
+}
+async function pagadoDe(folio, env, diag) {
   const DIA = 864e5, ahora = Date.now(), ids = new Set();
   for (let i = 0; i < 3; i++) {
-    const fin = new Date(ahora - i * 30 * DIA + (i ? 0 : 60000)).toISOString(), ini = new Date(ahora - (i + 1) * 30 * DIA).toISOString();
+    const fin = fecha(ahora - i * 30 * DIA + (i ? 0 : 60000)), ini = fecha(ahora - (i + 1) * 30 * DIA);
     const r = await mp('/v1/orders?external_reference=' + encodeURIComponent(folio) + '&begin_date=' + ini + '&end_date=' + fin + '&limit=50', env);
     const j = await r.json().catch(() => ({}));
+    if (diag) diag.push({ busqueda: i, http: r.status, error: j.message || j.errors || undefined, ordenes: (j.data || []).map(o => ({ id: o.id, status: o.status, detalle: o.status_detail, pagado: o.total_paid_amount })) });
     (j.data || []).filter(o => o.status === 'processed').forEach(o => ids.add(o.id));
   }
   let total = 0;
   for (const id of ids) {
     const o = await (await mp('/v1/orders/' + id, env)).json().catch(() => ({}));
     if (o.status !== 'processed') continue;
-    total += (o.items || []).filter(x => x.external_code === 'pedido').reduce((a, x) => a + (+x.unit_price || 0) * (+x.quantity || 1), 0);
+    const n = netoDeOrden(o); total += n;
+    if (diag) diag.push({ orden: id, neto: n, renglones: (o.items || []).map(x => [x.title, x.unit_price, x.external_code]) });
   }
   return total;
 }
@@ -91,7 +102,9 @@ export default {
       if (url.pathname === '/estado') {
         const folio = url.searchParams.get('folio') || '';
         if (!/^DSM-[\w-]{4,20}$/.test(folio)) return json({ error: 'Folio no válido' }, 400, origen);
-        return json({ pagado: await pagadoDe(folio, env) }, 200, origen);
+        const diag = url.searchParams.get('ver') === '1' ? [] : null; // ?ver=1: muestra lo que respondió Mercado Pago (para revisar)
+        const pagado = await pagadoDe(folio, env, diag);
+        return json(diag ? { pagado, diag } : { pagado }, 200, origen);
       }
       if (url.pathname === '/cobro' && req.method === 'POST') {
         const b = await req.json();
