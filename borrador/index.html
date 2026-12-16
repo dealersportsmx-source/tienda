@@ -488,6 +488,12 @@ footer .c{text-align:center;color:var(--muted);font-size:12px}
   <div class="pn-b" id="pdBody"></div>
 </div></div>
 
+<!-- gracias por tu compra: al regresar de Mercado Pago con el pago aprobado -->
+<div class="ov centro" id="ovGracias" hidden><div class="pn" role="dialog" aria-modal="true" aria-labelledby="grTit">
+  <div class="pn-h"><h2 id="grTit">Pedido confirmado</h2><button class="ib" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="pn-b" id="grBody"></div>
+</div></div>
+
 <!-- rastrea tu pedido: folio + últimos 4 del teléfono → abre su pedido con en qué va y su guía -->
 <div class="ov centro" id="ovRastreo" hidden><div class="pn" role="dialog" aria-modal="true" aria-labelledby="rsTit">
   <div class="pn-h"><h2 id="rsTit">Rastrea tu pedido</h2><button class="ib" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
@@ -1505,7 +1511,7 @@ function cobroTarjeta(){ const t=totales(), inm=bolsa.filter(x=>!x.sobrePedido).
   return {inm,sp,todo,neto,resto:t.tot-neto,cobro,comision:cobro-neto,t}; }
 // manda al cliente a Mercado Pago. Sin servidor (modo prueba) solo avisa cuánto se cobraría.
 async function irAPagar(d){ const t=TIENDA.tarjeta;
-  LS.set('pagoPend',{folio:d.folio,hash:d.hash,cobro:d.cobro,tipo:d.tipo,fecha:Date.now()});
+  LS.set('pagoPend',{folio:d.folio,hash:d.hash,cobro:d.cobro,tipo:d.tipo,neto:d.neto,resto:d.resto,fecha:Date.now()});
   const b=document.activeElement;
   if(!t.servidor){ const box=document.createElement('p'); box.className='plazo-aviso demo-pago';
     box.innerHTML='<b>Modo prueba:</b> todavía no hay cuenta de Mercado Pago conectada. Aquí se abriría Mercado Pago para cobrar <b>'+money(d.cobro)+'</b>'+' (pedido '+esc(d.folio)+(d.tipo==='resto'?', pago del resto':'')+'). No se cobró nada.';
@@ -1526,13 +1532,29 @@ function envioNuevo(t){ const gratis=t.sub>(+TIENDA.gratisMas||Infinity), s=v=>'
     ops.map(o=>{ const c=costoEnvio(o[0]), paga=envioDe(t.sub,o[0]), no=o[0]==='mty'&&/^\d{5}$/.test(dir.cp)&&!esNL(dir.cp);
       return '<label class="opt'+(entrega===o[0]?' on':'')+'"'+(no?' style="opacity:.45"':'')+'><input type="radio" name="ent" value="'+o[0]+'"'+(entrega===o[0]?' checked':'')+(no?' disabled':'')+'><span><b>'+o[1]+'</b><small>'+(no?'Tu código postal no es de Nuevo León':o[2])+'</small></span>'+
         '<span style="margin-left:auto;font-weight:800;white-space:nowrap;font-size:14px">'+(gratis?(paga?money(paga)+s(c):'Gratis'+s(c)):money(c))+'</span></label>'; }).join('')+
-    '<p class="note" style="margin:0 0 10px">Zonas extendidas o paquetes muy grandes se cotizan aparte.</p>'+formEnvio(); }
+    '<p class="note" style="margin:0 0 10px">Zonas extendidas o paquetes muy grandes se cotizan aparte.</p>'+
+    '<p class="note" style="margin:0 0 10px;color:var(--ink)"><b>Entrega estimada:</b> '+textoEntrega(entregaEstimada(bolsa.map(x=>({p:PT.find(y=>y.id===x.id)||prenda(x.id),sp:x.sobrePedido})),entrega))+'.'+(bolsa.some(x=>x.sobrePedido)?' La fecha de los productos sobre pedido depende de la marca.':'')+'</p>'+formEnvio(); }
+// entrega estimada (como las tiendas grandes): entrega inmediata sale hoy; sobre pedido llega a Monterrey de 2 a 3 semanas
+// después del cierre de la preventa (o en su fecha de llegada); luego se suman los días hábiles de la paquetería
+const DIAS_ENVIO={mty:[0,1],nacional:[3,7],express:[1,3]};
+const masDias=(d,n)=>{ d=new Date(d); d.setDate(d.getDate()+n); return d; };
+function masHabiles(d,n){ d=new Date(d); while(n>0){ d.setDate(d.getDate()+1); if(d.getDay()%6) n--; } return d; }
+function entregaEstimada(items,ent){ const hoy=new Date(); let a0=hoy,a1=hoy;
+  items.filter(x=>x.sp).forEach(x=>{ const p=x.p||{}; let b0,b1;
+    if(p.llegaFecha&&new Date(p.llegaFecha)>hoy){ b0=new Date(p.llegaFecha); b1=masDias(b0,5); } else { const c=dropDate(p), base=c&&c>hoy?c:hoy; b0=masDias(base,14); b1=masDias(base,21); }
+    if(b0>a0) a0=b0; if(b1>a1) a1=b1; });
+  const [m0,m1]=DIAS_ENVIO[ent]||DIAS_ENVIO.nacional; return [masHabiles(a0,m0),masHabiles(a1,m1)]; }
+function textoEntrega([d0,d1]){ const hoy=new Date(), mismo=(a,b)=>a.toDateString()===b.toDateString(), man=masDias(hoy,1);
+  const nom=d=>mismo(d,hoy)?'hoy':mismo(d,man)?'mañana':'el '+d.toLocaleDateString('es-MX',{day:'numeric',month:'long'});
+  if(mismo(d0,d1)) return nom(d0);
+  if(!mismo(d0,hoy)&&!mismo(d0,man)&&!mismo(d1,man)&&d0.getMonth()===d1.getMonth()) return 'entre el '+d0.getDate()+' y el '+d1.toLocaleDateString('es-MX',{day:'numeric',month:'long'});
+  return 'entre '+nom(d0)+' y '+nom(d1); }
 
 /* ---------- dirección de envío (borrador): como Vaelite, pero empieza por el código postal y se acuerda de ti ---------- */
 // con el C.P. se llenan solos el estado y la lista de colonias; si no es de Nuevo León se quita "Monterrey a domicilio";
 // se guarda en este celular para la próxima compra y viaja dentro del link del pedido y del WhatsApp (lista para hacer la guía)
-let dir=Object.assign({tel:'',cp:'',col:'',ciudad:'',edo:'',calle:'',ext:'',int:'',ref:'',mail:''},LS.get('dir',{})), coloniasCP=[];
-const DIR_K=['tel','cp','col','ciudad','edo','calle','ext','int','ref','mail']; // el correo va al final (los links viejos siguen sirviendo)
+let dir=Object.assign({tel:'',cp:'',col:'',ciudad:'',edo:'',calle:'',ext:'',int:'',ref:'',mail:'',promo:''},LS.get('dir',{})), coloniasCP=[];
+const DIR_K=['tel','cp','col','ciudad','edo','calle','ext','int','ref','mail','promo']; // correo y promociones (1 = sí) van al final: los links viejos siguen sirviendo
 const ESTADOS=['Aguascalientes','Baja California','Baja California Sur','Campeche','Chiapas','Chihuahua','Ciudad de México','Coahuila','Colima','Durango','Estado de México','Guanajuato','Guerrero','Hidalgo','Jalisco','Michoacán','Morelos','Nayarit','Nuevo León','Oaxaca','Puebla','Querétaro','Quintana Roo','San Luis Potosí','Sinaloa','Sonora','Tabasco','Tamaulipas','Tlaxcala','Veracruz','Yucatán','Zacatecas'];
 const esNL=cp=>/^6[4-7]\d{3}$/.test(cp||'');
 const llano=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().trim();
@@ -1561,7 +1583,9 @@ function formEnvio(){ const op=' <span style="font-weight:500;text-transform:non
     '<label class="lbl" style="display:block;margin-top:8px">Nombre completo<input class="in" id="bNombre" value="'+esc(nombre)+'" placeholder="Como en tu INE (la paquetería lo puede pedir)" autocomplete="name"></label>'+
     f('tel','Teléfono (WhatsApp)','inputmode="tel" maxlength="14" placeholder="10 dígitos" autocomplete="tel-national"')+
     f('mail','Correo electrónico','type="email" inputmode="email" autocomplete="email" autocapitalize="off" placeholder="tucorreo@ejemplo.com"')+
-    '<p class="note" style="margin:6px 0 10px">Te enviaremos la confirmación y tu número de guía a tu correo. Guardamos tus datos en este celular para tu próxima compra.</p>'; }
+    '<p class="note" style="margin:6px 0 10px">Te enviaremos la confirmación y tu número de guía a tu correo. Guardamos tus datos en este celular para tu próxima compra.</p>'+
+    // promociones: aparte del pedido, opcional y desmarcada (solo recibe publicidad quien la acepta)
+    '<label style="display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:1.4;margin:0 0 12px;cursor:pointer"><input type="checkbox" id="bPromo"'+(dir.promo==='1'?' checked':'')+' style="margin-top:2px;width:18px;height:18px;flex:none"><span>Quiero recibir novedades, lanzamientos y promociones de DEALER SPORTS MX <span style="color:var(--muted)">(opcional)</span></span></label>'; }
 const DIR_REQ=[['cp','código postal'],['col','colonia'],['ciudad','ciudad'],['edo','estado'],['calle','calle'],['ext','número exterior'],['tel','teléfono'],['mail','correo']];
 function faltaDir(){ const f=DIR_REQ.filter(([k])=>k==='mail'?!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(dir.mail||'').trim()):k==='cp'?!/^\d{5}$/.test(dir.cp):k==='tel'?String(dir.tel).replace(/\D/g,'').length<10:!String(dir[k]||'').trim());
   if(!String(nombre||'').trim()) f.unshift(['nombre','nombre']); return f; }
@@ -1594,7 +1618,8 @@ function totalesTarjeta(){ const c=cobroTarjeta();
 $('#ovBolsa').addEventListener('change',e=>{
   if(e.target.name==='phoy'){ pagoHoy=e.target.value; LS.set('pagoHoy',pagoHoy); pintarBolsa(); } });
 document.addEventListener('click',e=>{ const b=e.target.closest('#btnTarjeta'); if(!b) return; e.preventDefault();
-  if(!revisarDir()) return; const c=cobroTarjeta(); const d=pedidoParaCobro('pedido'); d.cobro=c.cobro; irAPagar(d); });
+  if(!revisarDir()) return; const c=cobroTarjeta(); const d=pedidoParaCobro('pedido'); d.cobro=c.cobro; d.neto=c.neto; d.resto=c.resto; irAPagar(d); });
+$('#ovBolsa').addEventListener('change',e=>{ if(e.target.id!=='bPromo') return; dir.promo=e.target.checked?'1':''; LS.set('dir',dir); actualizarPedido(); });
 
 function pintarBolsa(){
   if(!bolsa.length){ $('#bolsaBody').innerHTML='<p class="empty">Tu bolsa está vacía.</p>'; $('#bolsaFoot').innerHTML='<button class="btn full" data-close>Seguir viendo</button>'; return; }
@@ -1620,7 +1645,7 @@ function pintarBolsa(){
       '<p class="plazo-aviso">Tienes 30 días a partir de tu orden para liquidar. Si no se liquida, el pedido se cancela y el anticipo no es reembolsable.</p>':''))+'</div>';
   // con tarjeta: un botón que abre Mercado Pago (el pedido igual se puede mandar por WhatsApp)
   if(pago==='tarjeta'){ const c=cobroTarjeta();
-    $('#bolsaFoot').innerHTML='<p class="note" style="text-align:center;margin:0 0 8px">Al continuar, aceptas que te contactemos sobre este pedido.</p><button type="button" class="btn full" id="btnTarjeta">Pagar con tarjeta · '+money(c.cobro)+'</button>'+
+    $('#bolsaFoot').innerHTML='<p class="note" style="text-align:center;margin:0 0 4px;color:var(--ink)">Tu número de pedido: <b>'+esc(folioPedido())+'</b></p><p class="note" style="text-align:center;margin:0 0 8px">Al continuar, aceptas que te contactemos sobre este pedido.</p><button type="button" class="btn full" id="btnTarjeta">Pagar con tarjeta · '+money(c.cobro)+'</button>'+
       '<p class="note" style="text-align:center">🔒 Pago seguro con Mercado Pago. Los datos de tu tarjeta los recibe solo Mercado Pago; nosotros no los vemos ni los guardamos.</p>'+
       '<a class="btn o full" id="btnPedir" target="_blank" rel="noopener" style="margin-top:8px">Mejor pedir por WhatsApp</a>';
     actualizarPedido(); return; }
@@ -1704,6 +1729,30 @@ function listaPagos(pagos){ if(!pagos||!pagos.length) return '';
   return '<div style="margin:4px 0 8px;font-size:13px;color:var(--muted)">'+pagos.map(p=>{ const f=p.fecha?new Date(p.fecha):null;
     return '<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0"><span>'+esc([f?f.toLocaleDateString('es-MX',{day:'numeric',month:'short'})+', '+f.toLocaleTimeString('es-MX',{hour:'numeric',minute:'2-digit'}):'',
       {anticipo:'Anticipo',completo:'Pago completo',resto:'Resto'}[p.tipo]||'Pago',(MARCA_TARJ[p.tarjeta]||p.tarjeta||'')+(p.meses>1?' a '+p.meses+' meses':'')].filter(Boolean).join(' · '))+'</span><span>'+money(p.neto)+'</span></div>'; }).join('')+'</div>'; }
+// página de "Gracias por tu compra" (como las tiendas grandes): número de pedido, lo que pagó, entrega estimada y qué sigue
+function pintarGracias(pend){
+  const [cab,its,dirS]=String(pend.hash||'').split('!'), [fol,ent,,nom]=(cab||'').split('~'), nombre1=dec(nom||'').trim().split(' ')[0];
+  const dd=dirS?Object.fromEntries(DIR_K.map((k,i)=>[k,dec((dirS.split('~')[i])||'')])):{};
+  const items=(its||'').split(',').filter(Boolean).map(s=>{ const [id,col]=s.split('~'), p=PT.find(x=>x.id===id)||prenda(id), c=p?((p.colores||[]).find(x=>x.nombre===dec(col||''))||(p.colores||[])[0]||{}):{};
+    return {p,sp:p?sobrePedido(p):false,foto:p?((c.fotos&&c.fotos[0])||foto1(p)):''}; });
+  const sp=items.some(x=>x.sp), resto=pend.tipo==='resto'?0:+pend.resto||0, entrega=ENT_DE[ent]||'mty', mty=entrega==='mty';
+  const pasos=pend.tipo==='resto'?['Recibimos tu pago y tu pedido está liquidado.','Preparamos tu envío.',mty?'Te contactamos por WhatsApp para entregártelo.':'Te enviamos tu número de guía por correo.']:
+    sp?['Solicitamos tus productos a la marca.','Te avisamos por correo cuando lleguen a Monterrey.'].concat(resto>0?['Liquidas tu saldo de '+money(resto)+' con tarjeta o por transferencia.']:[]).concat([mty?'Te lo entregamos a domicilio.':'Te lo enviamos y te mandamos tu número de guía por correo.']):
+    ['Preparamos tu pedido.',mty?'Te contactamos por WhatsApp para entregártelo.':'Te lo enviamos y te mandamos tu número de guía por correo.'];
+  $('#grBody').innerHTML='<div style="text-align:center;padding:6px 0 14px"><div style="width:56px;height:56px;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center;margin:0 auto 12px;font-size:28px;font-weight:800">✓</div>'+
+      '<h3 style="margin:0 0 6px;font-size:22px">¡Gracias por tu compra'+(nombre1?', '+esc(nombre1):'')+'!</h3>'+
+      (dd.mail?'<p class="note" style="margin:0">Te enviamos la confirmación a <b>'+esc(dd.mail)+'</b>.</p>':'')+'</div>'+
+    '<div class="pay"><div class="row"><span>Número de pedido</span><button class="copy" data-copy="'+esc(fol||pend.folio)+'">'+esc(fol||pend.folio)+' · Copiar</button></div>'+
+      '<div class="tot" style="margin-top:8px"><span>Pagaste hoy</span><span>'+money(pend.cobro)+'</span></div>'+
+      (resto>0?'<div class="tot"><span>Saldo pendiente</span><span>'+money(resto)+'</span></div>':'')+
+      (pend.tipo!=='resto'?'<div class="tot"><span>Entrega estimada</span><span style="text-align:right">'+esc(textoEntrega(entregaEstimada(items,entrega)))+'</span></div>':'')+'</div>'+
+    '<p class="lbl" style="margin-top:16px">¿Qué sigue?</p><ol style="margin:4px 0 14px;padding-left:20px;font-size:14px;line-height:1.5">'+pasos.map(t=>'<li style="margin-bottom:4px">'+esc(t)+'</li>').join('')+'</ol>'+
+    '<p class="note" style="margin:0 0 12px">Te avisaremos cada avance por correo. También puedes consultarlo en <b>Rastrea tu pedido</b>, al final de la página.</p>'+
+    '<button class="btn full" data-close>Ver mi pedido</button>'+
+    '<button class="btn o full" id="grSeguir" style="margin-top:8px">Seguir comprando</button>';
+  abrir('ovGracias');
+  $('#grSeguir').onclick=()=>{ cerrar('ovGracias'); cerrar('ovPedido'); };
+}
 // en qué va el pedido (lo marca el dueño en su app Pedidos): pago recibido → en camino → llegó → enviado (con guía) → entregado
 const ETAPA_TXT={pagado:'Pago recibido',camino:'En camino',llego:'Llegó a Monterrey',enviado:'Enviado',entregado:'Entregado'}, PAQ_TXT={dhl:'DHL',fedex:'FedEx',estafeta:'Estafeta',mty:'A domicilio en Monterrey'};
 function lineaSeguimiento(seg,conSP){ if(!seg||!seg.etapa) return '';
@@ -1858,6 +1907,7 @@ fetch(ARRIBA+'datos.json',{cache:'no-cache'}).then(r=>r.ok?r.json():{productos:[
     if(st==='approved'&&pend.tipo==='pedido'){ bolsa=[]; guardarBolsa(); }
     verPedido(pend.hash);
     const ok=st==='approved', esp=st==='pending'||st==='in_process';
+    if(ok) pintarGracias(pend);
     $('#pdBody').insertAdjacentHTML('afterbegin','<p class="plazo-aviso" style="margin:0 0 12px;font-weight:700;color:var(--ink)">'+
       (ok?'¡Pago recibido! Gracias por tu compra.<span style="display:block;font-weight:500;margin-top:4px">Te enviamos la confirmación a tu correo y ahí te avisaremos cada avance de tu pedido. No necesitas enviarnos comprobante.</span>':esp?'Tu pago está en revisión de Mercado Pago. Te avisamos en cuanto se apruebe.':'El pago no se completó. Puedes intentar otra vez o pagar por transferencia.')+'</p>'+
       (ok?'<a class="btn o full" style="margin-bottom:12px" target="_blank" rel="noopener" href="'+esc(wa('Hola, tengo una duda sobre mi pedido *'+pend.folio+'*.\n\nVer pedido:\n'+location.origin+location.pathname+'#pedido='+pend.hash))+'">¿Dudas? Escríbenos por WhatsApp</a>':''));

@@ -106,7 +106,7 @@ async function buscarPagados(folio, env, diag) {
 // ---------- pedidos guardados (Cloudflare KV "PEDIDOS"): uno por folio, con su link, sus cobros y en qué va ----------
 const DIA = 864e5, WHATSAPP = '528120796757';
 const FINAL = ['processed', 'failed', 'canceled', 'expired', 'refunded', 'charged_back'];
-const DIR_K = ['tel', 'cp', 'col', 'ciudad', 'edo', 'calle', 'ext', 'int', 'ref', 'mail']; // igual que la tienda
+const DIR_K = ['tel', 'cp', 'col', 'ciudad', 'edo', 'calle', 'ext', 'int', 'ref', 'mail', 'promo']; // igual que la tienda (promo '1' = acepta promociones)
 const ETAPAS = { pagado: 'Pago recibido', camino: 'En camino', llego: 'Llegó a Monterrey', enviado: 'Enviado', entregado: 'Entregado' };
 const PAQ = { dhl: 'DHL', fedex: 'FedEx', estafeta: 'Estafeta', mty: 'Entrega a domicilio en Monterrey' };
 const ENVIO_TXT = { m: 'Monterrey y área metropolitana (a domicilio)', n: 'FedEx o Estafeta (3 a 7 días hábiles)', x: 'DHL (1 a 3 días hábiles)' };
@@ -136,8 +136,27 @@ function prendas(p, d) {
   return leerHash(p.hash).items.map(x => {
     const pr = P.get(x.id), c = pr ? ((pr.colores || []).find(c => c.nombre === x.color) || (pr.colores || [])[0] || {}) : {};
     let foto = (c.fotos && c.fotos[0]) || (pr && pr.fotos && pr.fotos[0]) || ''; if (foto && !/^https?:/.test(foto)) foto = TIENDA + '/' + foto.replace(/^\.?\//, '');
-    return { ...x, nombre: pr ? (pr.codigo ? pr.codigo + ' · ' : '') + pr.nombre : 'Prenda', marca: (pr && pr.marca) || '', foto, sp: pr ? pr.estado !== 'disponible' : false };
+    return { ...x, nombre: pr ? (pr.codigo ? pr.codigo + ' · ' : '') + pr.nombre : 'Prenda', marca: (pr && pr.marca) || '', foto, sp: pr ? pr.estado !== 'disponible' : false, llegaFecha: (pr && pr.llegaFecha) || '', dropFecha: (pr && pr.dropFecha) || '' };
   });
+}
+// entrega estimada (igual que la tienda): entrega inmediata sale hoy; sobre pedido llega a Monterrey de 2 a 3 semanas
+// después del cierre de la preventa (o en su fecha de llegada); más los días hábiles de la paquetería. Se fija al primer pago.
+const DIAS_ENVIO = { m: [0, 1], n: [3, 7], x: [1, 3] };
+const masDias = (d, n) => new Date(+d + n * DIA);
+function masHabiles(d, n) { d = new Date(d); while (n > 0) { d = new Date(+d + DIA); const w = d.getUTCDay(); if (w !== 0 && w !== 6) n--; } return d; }
+function entregaEstimada(its, ent) {
+  const hoy = new Date(); let a0 = hoy, a1 = hoy;
+  for (const x of its.filter(x => x.sp)) {
+    let b0, b1; const lleg = x.llegaFecha ? new Date(x.llegaFecha) : null, cierre = x.dropFecha ? new Date(x.dropFecha.slice(0, 16) + 'Z') : null;
+    if (lleg && lleg > hoy) { b0 = lleg; b1 = masDias(lleg, 5); } else { const base = cierre && cierre > hoy ? cierre : hoy; b0 = masDias(base, 14); b1 = masDias(base, 21); }
+    if (b0 > a0) a0 = b0; if (b1 > a1) a1 = b1;
+  }
+  const [m0, m1] = DIAS_ENVIO[ent] || DIAS_ENVIO.n; return [masHabiles(a0, m0).toISOString(), masHabiles(a1, m1).toISOString()];
+}
+function textoEntrega(r) {
+  if (!r) return '';
+  const f = iso => new Date(iso).toLocaleDateString('es-MX', { timeZone: 'America/Monterrey', day: 'numeric', month: 'long' });
+  return f(r[0]) === f(r[1]) ? 'el ' + f(r[0]) : 'entre el ' + f(r[0]) + ' y el ' + f(r[1]);
 }
 const pagosDe = ped => (ped.cobros || []).filter(c => c.estado === 'processed').map(c => ({ tipo: c.tipo, neto: c.neto, cobro: c.cobro, fecha: c.pagadoEl, tarjeta: c.tarjeta, tipoTarjeta: c.tipoTarjeta, meses: c.meses }));
 const pagadoDe = ped => pagosDe(ped).reduce((a, p) => a + p.neto, 0);
@@ -205,7 +224,7 @@ function correoHTML(o) {
   return '<!doctype html><html><body style="margin:0;background:#f2f1ee;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#111">' +
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f2f1ee"><tr><td align="center" style="padding:24px 12px">' +
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#fff;border-radius:14px;overflow:hidden">' +
-    '<tr><td style="background:#111;color:#fff;padding:18px 28px;font-weight:800;letter-spacing:.12em;font-size:15px">DEALER SPORTS MX</td></tr>' +
+    '<tr><td align="center" style="padding:24px 28px 18px;border-bottom:3px solid #111"><a href="' + TIENDA + '"><img src="' + TIENDA + '/logo.png" width="190" alt="DEALER SPORTS MX" style="display:block;width:190px;max-width:70%;height:auto;border:0"></a></td></tr>' +
     '<tr><td style="padding:26px 28px 0"><p style="margin:0 0 6px;font-size:13px;color:#777;letter-spacing:.06em">PEDIDO ' + h(ped.folio) + '</p>' +
     '<h1 style="margin:0 0 10px;font-size:24px;line-height:1.2">' + h(o.titulo) + '</h1><p style="margin:0;font-size:15px;line-height:1.55;color:#333">' + o.intro + '</p></td></tr>' +
     (o.extra ? '<tr><td style="padding:16px 28px 0">' + o.extra + '</td></tr>' : '') + boton +
@@ -229,6 +248,8 @@ function correoDe(tipo, ped, extra) {
   switch (tipo) {
     case 'pago': return {
       asunto: 'Confirmación de tu pedido ' + f, titulo: 'Gracias por tu compra', boton: ver,
+      extra: ped.entrega ? '<div style="background:#f6f5f2;border-radius:10px;padding:14px 16px;font-size:14px">Entrega estimada<br><b style="font-size:16px">' + h(textoEntrega(ped.entrega)) + '</b>' +
+        (leerHash(ped.hash).items.length && falta > 0 ? '<br><span style="color:#777;font-size:12px">La fecha de los productos sobre pedido depende de la marca.</span>' : '') + '</div>' : '',
       intro: falta > 0 ? 'Recibimos tu anticipo de <b>' + money(ult ? ult.neto : pagado) + '</b>. Te avisaremos por este medio cuando tu pedido vaya en camino y cuando llegue, para liquidar el saldo de <b>' + money(falta) + '</b>.'
         : 'Recibimos tu pago de <b>' + money(ult ? ult.neto : pagado) + '</b>. Te enviaremos tu número de guía en cuanto tu pedido salga.',
     };
@@ -267,7 +288,8 @@ async function correoCliente(env, ped, tipo, extra) {
 // mensaje para ti: todo el pedido en un vistazo
 function resumenTG(ped, its) {
   const cli = cliente(ped.hash), falta = faltaDe(ped);
-  return '<b>Cliente:</b> ' + h(cli.nombre || 'Sin nombre') + (cli.tel10 ? ' · <a href="https://wa.me/52' + cli.tel10 + '">' + h(cli.tel) + '</a>' : '') + (cli.mail ? '\n<b>Correo:</b> ' + h(cli.mail) : '') +
+  return '<b>Cliente:</b> ' + h(cli.nombre || 'Sin nombre') + (cli.tel10 ? ' · <a href="https://wa.me/52' + cli.tel10 + '">' + h(cli.tel) + '</a>' : '') + (cli.mail ? '\n<b>Correo:</b> ' + h(cli.mail) : '') + '\n<b>Promociones:</b> ' + (cli.promo === '1' ? 'Sí acepta' : 'No') +
+    (ped.entrega ? '\n<b>Entrega estimada:</b> ' + h(textoEntrega(ped.entrega)) : '') +
     '\n\n<b>Productos:</b>\n' + its.map(x => '• ' + h([x.nombre, x.color, x.talla ? 'Talla ' + x.talla : ''].filter(Boolean).join(' · ')) + ' · ' + money(x.precio) + (x.sp ? ' <i>(sobre pedido)</i>' : ' <i>(entrega inmediata)</i>')).join('\n') +
     '\n\n<b>Envío:</b> ' + h(ENVIO_TXT[ped.ent] || ENVIO_TXT.m) + ' · ' + (ped.env ? money(ped.env) : 'Gratis') + (cli.calle ? '\n' + h(dirTexto(cli)) : '') +
     '\n\n<b>Total:</b> ' + money(ped.total) + ' · <b>Pagado:</b> ' + money(pagadoDe(ped)) + (falta ? ' · <b>Falta:</b> ' + money(falta) : ' · <b>Liquidado</b>') +
@@ -276,6 +298,7 @@ function resumenTG(ped, its) {
 async function avisarPagos(env, ped, nuevos) {
   const its = prendas(ped, await datosCache().catch(() => null));
   for (const c of nuevos) {
+    if (!ped.entrega && c.tipo !== 'resto') ped.entrega = entregaEstimada(its, ped.ent);
     if (!ped.etapa) { ped.etapa = 'pagado'; (ped.historial = ped.historial || []).push({ etapa: 'pagado', fecha: c.pagadoEl || new Date().toISOString() }); }
     await telegram(env, '💳 <b>' + (c.tipo === 'resto' ? 'Pago del resto' : 'Nuevo pedido pagado') + ' · ' + h(ped.folio) + '</b>\n' + (TIPO_TXT[c.tipo] || 'Pago') + ' <b>' + money(c.neto) + '</b> (cobrado ' + money(c.cobro) + ')' +
       (tarjetaTxt(c) ? ' · ' + h(tarjetaTxt(c)) : '') + '\n' + h(hora(c.pagadoEl)) + '\n\n' + resumenTG(ped, its));
@@ -321,7 +344,7 @@ async function avisosPendientes(env, p) {
 }
 const resumen = p => ({
   folio: p.folio, hash: p.hash, creado: p.creado, borrador: !!p.borrador, ent: p.ent, sub: p.sub, envio: p.env, total: p.total, pagado: pagadoDe(p), falta: faltaDe(p), pagos: pagosDe(p),
-  etapa: p.etapa || '', historial: p.historial || [], guia: p.guia || '', paq: p.paq || '', rastreo: rastreo(p.paq, p.guia), correos: p.correos || [],
+  etapa: p.etapa || '', historial: p.historial || [], entrega: p.entrega || null, entregaTxt: textoEntrega(p.entrega), guia: p.guia || '', paq: p.paq || '', rastreo: rastreo(p.paq, p.guia), correos: p.correos || [],
   intentos: (p.cobros || []).filter(c => c.estado !== 'processed').map(c => ({ tipo: c.tipo, cobro: c.cobro, creado: c.creado, estado: c.estado || 'sin pagar', detalle: c.detalle || '' })),
 });
 const esDueno = (req, env) => !!env.PANEL_CLAVE && (req.headers.get('X-Clave') || '') === env.PANEL_CLAVE;
