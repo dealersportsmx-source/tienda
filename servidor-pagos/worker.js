@@ -4,8 +4,11 @@
 //
 //   POST /cobro   {tipo:"pedido"|"resto", folio, hash, modo?, nombre?, entrega?}  → {url}
 //   GET  /estado?folio=DSM-...   → {pagado, pagos:[{fecha, neto, tarjeta, meses}]}
-//   GET  /pedidos  (header X-Clave = secreto PANEL_CLAVE) → todos los pedidos con tarjeta, para tu app Pedidos
-// Los pedidos se guardan en Cloudflare KV (binding PEDIDOS).
+//   GET  /estado?folio=…&tel=últimos4 → además en qué va el pedido (Rastrea tu pedido)
+//   Con tu clave (header X-Clave = secreto PANEL_CLAVE), para tu app Pedidos:
+//   GET /pedidos · POST /pedidos/etapa {folio, etapa, guia?, paq?, avisar?} · POST /telegram {accion} · GET /revisar
+// Los pedidos se guardan en Cloudflare KV (binding PEDIDOS). Cada 10 min (Cron) revisa pagos nuevos, pagos sin terminar y saldos.
+// Avisos: a ti por Telegram (secreto TG_TOKEN) y al cliente por correo (secreto RESEND_KEY; opcionales CORREO_DE y CORREO_RESPUESTA).
 //
 // Reglas (iguales a la tienda):
 // - débito y crédito; sin OXXO ni pagos en efectivo
@@ -100,63 +103,294 @@ async function buscarPagados(folio, env, diag) {
   return pagos;
 }
 
-// ---------- pedidos guardados (Cloudflare KV "PEDIDOS"): uno por folio, con su link y sus cobros ----------
+// ---------- pedidos guardados (Cloudflare KV "PEDIDOS"): uno por folio, con su link, sus cobros y en qué va ----------
+const DIA = 864e5, WHATSAPP = '528120796757';
 const FINAL = ['processed', 'failed', 'canceled', 'expired', 'refunded', 'charged_back'];
+const DIR_K = ['tel', 'cp', 'col', 'ciudad', 'edo', 'calle', 'ext', 'int', 'ref', 'mail']; // igual que la tienda
+const ETAPAS = { pagado: 'Pago recibido', camino: 'En camino', llego: 'Llegó a Monterrey', enviado: 'Enviado', entregado: 'Entregado' };
+const PAQ = { dhl: 'DHL', fedex: 'FedEx', estafeta: 'Estafeta', mty: 'Entrega a domicilio en Monterrey' };
+const ENVIO_TXT = { m: 'Monterrey y área metropolitana (a domicilio)', n: 'FedEx o Estafeta (3 a 7 días hábiles)', x: 'DHL (1 a 3 días hábiles)' };
+const TIPO_TXT = { anticipo: 'Anticipo', completo: 'Pago completo', resto: 'Resto' };
+const TARJ = { visa: 'Visa', master: 'Mastercard', amex: 'American Express', debvisa: 'Visa débito', debmaster: 'Mastercard débito', carnet: 'Carnet' };
+function rastreo(paq, g) {
+  g = encodeURIComponent(String(g || '').trim()); if (!g) return '';
+  return paq === 'dhl' ? 'https://www.dhl.com/mx-es/home/rastreo.html?tracking-id=' + g + '&submit=1'
+    : paq === 'fedex' ? 'https://www.fedex.com/fedextrack/?trknbr=' + g
+    : paq === 'estafeta' ? 'https://cs.estafeta.com/es/Tracking/searchByGet?wayBill=' + g + '&wayBillType=1&isShipmentDetail=False' : '';
+}
+const h = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const money = n => '$' + Math.round(+n || 0).toLocaleString('es-MX');
+const hora = iso => iso ? new Date(iso).toLocaleString('es-MX', { timeZone: 'America/Monterrey', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+const linkPedido = p => TIENDA + '/' + (p.borrador ? 'borrador/' : '') + '#pedido=' + p.hash;
+const tarjetaTxt = c => [TARJ[c.tarjeta] || c.tarjeta || '', c.meses > 1 ? 'a ' + c.meses + ' meses' : ''].filter(Boolean).join(' ');
+function cliente(hash) {
+  const [cab, , dirS] = String(hash || '').split('!'), nombre = dec((cab || '').split('~')[3] || '');
+  const d = dirS ? Object.fromEntries(DIR_K.map((k, i) => [k, dec(dirS.split('~')[i] || '')])) : {};
+  return { nombre, ...d, tel10: String(d.tel || '').replace(/\D/g, '').slice(-10) };
+}
+const dirTexto = d => [[d.calle, d.ext, d.int ? 'int. ' + d.int : ''].filter(Boolean).join(' '), d.col, d.cp ? 'C.P. ' + d.cp : '', d.ciudad, d.edo].filter(x => String(x || '').trim()).join(', ') + (d.ref ? '. Ref: ' + d.ref : '');
+let DATOS = null, DATOS_T = 0;
+async function datosCache() { if (!DATOS || Date.now() - DATOS_T > 120000) { DATOS = await datosTienda(); DATOS_T = Date.now(); } return DATOS; }
+function prendas(p, d) {
+  const P = new Map(((d && d.productos) || []).map(x => [x.id, x]));
+  return leerHash(p.hash).items.map(x => {
+    const pr = P.get(x.id), c = pr ? ((pr.colores || []).find(c => c.nombre === x.color) || (pr.colores || [])[0] || {}) : {};
+    let foto = (c.fotos && c.fotos[0]) || (pr && pr.fotos && pr.fotos[0]) || ''; if (foto && !/^https?:/.test(foto)) foto = TIENDA + '/' + foto.replace(/^\.?\//, '');
+    return { ...x, nombre: pr ? (pr.codigo ? pr.codigo + ' · ' : '') + pr.nombre : 'Prenda', marca: (pr && pr.marca) || '', foto, sp: pr ? pr.estado !== 'disponible' : false };
+  });
+}
+const pagosDe = ped => (ped.cobros || []).filter(c => c.estado === 'processed').map(c => ({ tipo: c.tipo, neto: c.neto, cobro: c.cobro, fecha: c.pagadoEl, tarjeta: c.tarjeta, tipoTarjeta: c.tipoTarjeta, meses: c.meses }));
+const pagadoDe = ped => pagosDe(ped).reduce((a, p) => a + p.neto, 0);
+const faltaDe = ped => Math.max(0, (ped.total || 0) - pagadoDe(ped));
+// el revisor automático (cada 10 min) solo abre los pedidos marcados: pagos por confirmar o saldo por recordar
+const necesita = p => (p.cobros || []).some(c => !FINAL.includes(c.estado) && Date.now() - Date.parse(c.creado) < DIA)
+  || (p.etapa === 'llego' && faltaDe(p) > 0 && ((p.avisos || {}).recordatorios || 0) < 2);
 async function leerPedido(env, folio) { return env.PEDIDOS ? await env.PEDIDOS.get('p:' + folio, 'json') : null; }
-async function guardarPedido(env, ped) { if (env.PEDIDOS) await env.PEDIDOS.put('p:' + ped.folio, JSON.stringify(ped)); }
-// pregunta a Mercado Pago solo por los cobros que todavía no terminan (los pagados ya quedan guardados)
+async function guardarPedido(env, ped) { if (env.PEDIDOS) await env.PEDIDOS.put('p:' + ped.folio, JSON.stringify(ped), { metadata: { r: necesita(ped) ? 1 : 0 } }); }
+
+// pregunta a Mercado Pago solo por los cobros que todavía no terminan; regresa los que se acaban de pagar
 async function actualizar(env, ped, cupo) {
-  let cambio = false;
+  const nuevos = []; let cambio = false;
   for (const c of ped.cobros || []) {
     if (FINAL.includes(c.estado)) continue;
-    if (c.revisado && Date.now() - Date.parse(c.creado) > 3 * 864e5) continue; // cobro abandonado hace más de 3 días: ya no se revisa
+    if (c.revisado && Date.now() - Date.parse(c.creado) > DIA) continue; // cobro abandonado hace más de 1 día: ya no se revisa
     if (cupo && cupo.n-- <= 0) break;
     const o = await (await mp('/v1/orders/' + c.id, env)).json().catch(() => null);
     if (!o || !o.status) continue;
     Object.assign(c, datosPago(o), { revisado: true }); cambio = true;
+    if (c.estado === 'processed' && !c.avisado) { c.avisado = true; nuevos.push(c); }
   }
   if (cambio) await guardarPedido(env, ped);
-  return ped;
+  return nuevos;
 }
-const pagosDe = ped => (ped.cobros || []).filter(c => c.estado === 'processed').map(c => ({ tipo: c.tipo, neto: c.neto, cobro: c.cobro, fecha: c.pagadoEl, tarjeta: c.tarjeta, tipoTarjeta: c.tipoTarjeta, meses: c.meses }));
-async function pagadoFolio(env, folio) {
+async function pagadoFolio(env, folio, ctx) {
   const ped = await leerPedido(env, folio);
-  if (ped) { await actualizar(env, ped); const pagos = pagosDe(ped); return { pagado: pagos.reduce((a, p) => a + p.neto, 0), pagos }; }
+  if (ped) {
+    const nuevos = await actualizar(env, ped);
+    if (nuevos.length) { const t = avisarPagos(env, ped, nuevos); if (ctx) ctx.waitUntil(t); else await t; }
+    return { ped, pagado: pagadoDe(ped), pagos: pagosDe(ped) };
+  }
   const pagos = (await buscarPagados(folio, env)).map(p => ({ tipo: '', neto: p.neto, fecha: p.pagadoEl, tarjeta: p.tarjeta, tipoTarjeta: p.tipoTarjeta, meses: p.meses }));
-  return { pagado: pagos.reduce((a, p) => a + p.neto, 0), pagos };
+  return { ped: null, pagado: pagos.reduce((a, p) => a + p.neto, 0), pagos };
 }
 
+// ---------- avisos: a tu iPhone (Telegram) y al cliente (correo) ----------
+async function telegram(env, texto) {
+  if (!env.TG_TOKEN) return { ok: false, motivo: 'sin TG_TOKEN' };
+  const chat = env.TG_CHAT || (env.PEDIDOS && await env.PEDIDOS.get('cfg:tg'));
+  if (!chat) return { ok: false, motivo: 'Telegram sin conectar' };
+  const r = await fetch('https://api.telegram.org/bot' + env.TG_TOKEN + '/sendMessage', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chat, text: texto, parse_mode: 'HTML', disable_web_page_preview: true }),
+  }).catch(() => null);
+  return { ok: !!(r && r.ok) };
+}
+async function enviarCorreo(env, para, asunto, html) {
+  if (!env.RESEND_KEY) return { ok: false, motivo: 'correo sin activar' };
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(para || '')) return { ok: false, motivo: 'el cliente no tiene correo' };
+  const r = await fetch('https://api.resend.com/emails', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + env.RESEND_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: env.CORREO_DE || 'DEALER SPORTS MX <pedidos@dealersportsmx.com>', to: [para], subject: asunto, html, ...(env.CORREO_RESPUESTA ? { reply_to: env.CORREO_RESPUESTA } : {}) }),
+  }).catch(() => null);
+  const j = r ? await r.json().catch(() => ({})) : {};
+  return { ok: !!(r && r.ok), motivo: r && !r.ok ? (j.message || 'error ' + r.status) : (r ? undefined : 'sin conexión') };
+}
+function anotarCorreo(ped, tipo, res) { (ped.correos = ped.correos || []).push({ tipo, fecha: new Date().toISOString(), ok: res.ok, motivo: res.motivo }); }
+
+// correo con el estilo de la tienda: blanco y negro, productos con foto, cuenta, envío y botón
+function correoHTML(o) {
+  const { ped, its, cli } = o, pagado = pagadoDe(ped), falta = faltaDe(ped);
+  const fila = (a, b, fuerte) => '<tr><td style="padding:4px 0;color:' + (fuerte ? '#111' : '#555') + ';' + (fuerte ? 'font-weight:700;' : '') + '">' + a + '</td><td align="right" style="padding:4px 0;' + (fuerte ? 'font-weight:700;' : '') + '">' + b + '</td></tr>';
+  const boton = o.boton ? '<tr><td style="padding:22px 28px 6px"><a href="' + h(o.boton[1]) + '" style="display:block;background:#111;color:#fff;text-decoration:none;text-align:center;font-weight:700;padding:14px 18px;border-radius:999px">' + h(o.boton[0]) + '</a></td></tr>' : '';
+  return '<!doctype html><html><body style="margin:0;background:#f2f1ee;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#111">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f2f1ee"><tr><td align="center" style="padding:24px 12px">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#fff;border-radius:14px;overflow:hidden">' +
+    '<tr><td style="background:#111;color:#fff;padding:18px 28px;font-weight:800;letter-spacing:.12em;font-size:15px">DEALER SPORTS MX</td></tr>' +
+    '<tr><td style="padding:26px 28px 0"><p style="margin:0 0 6px;font-size:13px;color:#777;letter-spacing:.06em">PEDIDO ' + h(ped.folio) + '</p>' +
+    '<h1 style="margin:0 0 10px;font-size:24px;line-height:1.2">' + h(o.titulo) + '</h1><p style="margin:0;font-size:15px;line-height:1.55;color:#333">' + o.intro + '</p></td></tr>' +
+    (o.extra ? '<tr><td style="padding:16px 28px 0">' + o.extra + '</td></tr>' : '') + boton +
+    '<tr><td style="padding:22px 28px 0"><p style="margin:0 0 8px;font-size:12px;font-weight:800;letter-spacing:.08em;color:#777">PRODUCTOS</p>' +
+    its.map(x => '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #eee"><tr>' +
+      '<td width="68" style="padding:10px 12px 10px 0">' + (x.foto ? '<img src="' + h(x.foto) + '" width="56" height="70" alt="" style="display:block;width:56px;height:70px;object-fit:cover;border-radius:8px">' : '') + '</td>' +
+      '<td style="padding:10px 0;font-size:14px"><b>' + h(x.nombre) + '</b><br><span style="color:#777;font-size:13px">' + h([x.marca, x.color, x.talla ? 'Talla ' + x.talla : ''].filter(Boolean).join(' · ')) + '</span></td>' +
+      '<td align="right" style="padding:10px 0;font-size:14px;font-weight:700;white-space:nowrap">' + money(x.precio) + '</td></tr></table>').join('') +
+    '</td></tr><tr><td style="padding:10px 28px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #eee;font-size:14px">' +
+    fila('Productos', money(ped.sub)) + fila('Envío', ped.env ? money(ped.env) : 'Gratis') + fila('Total', money(ped.total), true) +
+    (pagado ? fila('Pagado', money(pagado)) : '') + (falta && pagado ? fila('Saldo pendiente', money(falta), true) : '') + '</table></td></tr>' +
+    '<tr><td style="padding:18px 28px 0"><p style="margin:0 0 6px;font-size:12px;font-weight:800;letter-spacing:.08em;color:#777">ENVÍO</p><p style="margin:0;font-size:14px;line-height:1.5">' +
+    h(ENVIO_TXT[ped.ent] || ENVIO_TXT.m) + (cli.calle ? '<br><span style="color:#555">' + h([cli.nombre, cli.tel].filter(Boolean).join(' · ')) + '<br>' + h(dirTexto(cli)) + '</span>' : '') + '</p></td></tr>' +
+    '<tr><td style="padding:24px 28px 26px;font-size:13px;color:#777;line-height:1.5">¿Dudas sobre tu pedido? Escríbenos por <a href="https://wa.me/' + WHATSAPP + '" style="color:#111">WhatsApp</a>.<br><a href="' + h(linkPedido(ped)) + '" style="color:#111">Ver mi pedido</a></td></tr>' +
+    '</table><p style="font-size:11px;color:#999;margin:14px 0 0">DEALER SPORTS MX · Monterrey, N.L.</p></td></tr></table></body></html>';
+}
+// texto de cada correo al cliente
+function correoDe(tipo, ped, extra) {
+  const falta = faltaDe(ped), pagado = pagadoDe(ped), f = ped.folio, ult = extra && extra.cobro;
+  const pagar = ['Pagar ' + money(falta), linkPedido(ped)], ver = ['Ver mi pedido', linkPedido(ped)];
+  switch (tipo) {
+    case 'pago': return {
+      asunto: 'Confirmación de tu pedido ' + f, titulo: 'Gracias por tu compra', boton: ver,
+      intro: falta > 0 ? 'Recibimos tu anticipo de <b>' + money(ult ? ult.neto : pagado) + '</b>. Te avisaremos por este medio cuando tu pedido vaya en camino y cuando llegue, para liquidar el saldo de <b>' + money(falta) + '</b>.'
+        : 'Recibimos tu pago de <b>' + money(ult ? ult.neto : pagado) + '</b>. Te enviaremos tu número de guía en cuanto tu pedido salga.',
+    };
+    case 'resto': return {
+      asunto: 'Pago recibido · pedido ' + f, titulo: 'Pago recibido', boton: ver,
+      intro: 'Recibimos tu pago de <b>' + money(ult ? ult.neto : 0) + '</b>.' + (falta > 0 ? ' Tu saldo pendiente es de <b>' + money(falta) + '</b>.' : ' Tu pedido está liquidado y lo estamos preparando para enviarlo.'),
+    };
+    case 'camino': return { asunto: 'Tu pedido ' + f + ' va en camino', titulo: 'Tu pedido va en camino', boton: ver, intro: 'Tus productos ya fueron solicitados y van en camino. Te avisaremos en cuanto lleguen.' };
+    case 'llego': return {
+      asunto: 'Tu pedido ' + f + ' ya llegó', titulo: 'Tu pedido ya llegó', boton: falta > 0 ? pagar : ver,
+      intro: falta > 0 ? 'Tus productos ya están con nosotros. Para enviártelos, liquida el saldo pendiente de <b>' + money(falta) + '</b> con tarjeta o por transferencia.' : 'Tus productos ya están con nosotros y estamos preparando tu envío.',
+    };
+    case 'recordatorio': return {
+      asunto: 'Recordatorio: saldo pendiente de tu pedido ' + f, titulo: 'Tu pedido te espera', boton: pagar,
+      intro: 'Tus productos ya están con nosotros. Para enviártelos, liquida el saldo pendiente de <b>' + money(falta) + '</b> con tarjeta o por transferencia.',
+    };
+    case 'enviado': {
+      const url = rastreo(ped.paq, ped.guia), mty = ped.paq === 'mty';
+      return {
+        asunto: 'Tu pedido ' + f + ' fue enviado', titulo: mty ? 'Tu pedido va en ruta' : 'Tu pedido fue enviado',
+        intro: mty ? 'Tu pedido va en ruta a tu domicilio. Te contactaremos por WhatsApp al llegar.' : 'Tu pedido ya fue enviado por <b>' + h(PAQ[ped.paq] || 'paquetería') + '</b>.',
+        extra: ped.guia ? '<div style="background:#f6f5f2;border-radius:10px;padding:14px 16px;font-size:14px">Número de guía<br><b style="font-size:18px;letter-spacing:.04em">' + h(ped.guia) + '</b></div>' : '',
+        boton: url ? ['Rastrear mi pedido', url] : ver,
+      };
+    }
+    case 'entregado': return { asunto: 'Tu pedido ' + f + ' fue entregado', titulo: 'Pedido entregado', boton: null, intro: 'Tu pedido fue entregado. Gracias por tu compra en DEALER SPORTS MX.' };
+  }
+  return null;
+}
+async function correoCliente(env, ped, tipo, extra) {
+  const cli = cliente(ped.hash), c = correoDe(tipo, ped, extra); if (!c) return { ok: false };
+  const its = prendas(ped, await datosCache().catch(() => null));
+  const res = await enviarCorreo(env, cli.mail, c.asunto, correoHTML({ ...c, ped, its, cli }));
+  anotarCorreo(ped, tipo, res); return res;
+}
+// mensaje para ti: todo el pedido en un vistazo
+function resumenTG(ped, its) {
+  const cli = cliente(ped.hash), falta = faltaDe(ped);
+  return '<b>Cliente:</b> ' + h(cli.nombre || 'Sin nombre') + (cli.tel10 ? ' · <a href="https://wa.me/52' + cli.tel10 + '">' + h(cli.tel) + '</a>' : '') + (cli.mail ? '\n<b>Correo:</b> ' + h(cli.mail) : '') +
+    '\n\n<b>Productos:</b>\n' + its.map(x => '• ' + h([x.nombre, x.color, x.talla ? 'Talla ' + x.talla : ''].filter(Boolean).join(' · ')) + ' · ' + money(x.precio) + (x.sp ? ' <i>(sobre pedido)</i>' : ' <i>(entrega inmediata)</i>')).join('\n') +
+    '\n\n<b>Envío:</b> ' + h(ENVIO_TXT[ped.ent] || ENVIO_TXT.m) + ' · ' + (ped.env ? money(ped.env) : 'Gratis') + (cli.calle ? '\n' + h(dirTexto(cli)) : '') +
+    '\n\n<b>Total:</b> ' + money(ped.total) + ' · <b>Pagado:</b> ' + money(pagadoDe(ped)) + (falta ? ' · <b>Falta:</b> ' + money(falta) : ' · <b>Liquidado</b>') +
+    '\n\n<a href="' + h(linkPedido(ped)) + '">Ver pedido</a>' + (ped.borrador ? '  <i>(prueba)</i>' : '');
+}
+async function avisarPagos(env, ped, nuevos) {
+  const its = prendas(ped, await datosCache().catch(() => null));
+  for (const c of nuevos) {
+    if (!ped.etapa) { ped.etapa = 'pagado'; (ped.historial = ped.historial || []).push({ etapa: 'pagado', fecha: c.pagadoEl || new Date().toISOString() }); }
+    await telegram(env, '💳 <b>' + (c.tipo === 'resto' ? 'Pago del resto' : 'Nuevo pedido pagado') + ' · ' + h(ped.folio) + '</b>\n' + (TIPO_TXT[c.tipo] || 'Pago') + ' <b>' + money(c.neto) + '</b> (cobrado ' + money(c.cobro) + ')' +
+      (tarjetaTxt(c) ? ' · ' + h(tarjetaTxt(c)) : '') + '\n' + h(hora(c.pagadoEl)) + '\n\n' + resumenTG(ped, its));
+    await correoCliente(env, ped, c.tipo === 'resto' ? 'resto' : 'pago', { cobro: c });
+  }
+  await guardarPedido(env, ped);
+}
+// revisión automática: pagos nuevos, pagos que no se terminaron y recordatorios de saldo
+async function revisarTodo(env) {
+  if (!env.PEDIDOS || !env.MP_TOKEN) return { revisados: 0 };
+  let cursor, n = 0; const cupo = { n: 25 };
+  do {
+    const r = await env.PEDIDOS.list({ prefix: 'p:', cursor }); cursor = r.list_complete ? null : r.cursor;
+    for (const k of r.keys) {
+      if (!(k.metadata && k.metadata.r)) continue;
+      const p = await env.PEDIDOS.get(k.name, 'json'); if (!p) continue; n++;
+      const nuevos = await actualizar(env, p, cupo); if (nuevos.length) await avisarPagos(env, p, nuevos);
+      await avisosPendientes(env, p);
+    }
+  } while (cursor);
+  return { revisados: n };
+}
+async function avisosPendientes(env, p) {
+  const av = p.avisos = p.avisos || {}, ahora = Date.now(); let cambio = false;
+  // pago sin terminar: abrió Mercado Pago hace más de 40 min, no ha pagado nada y no se te ha avisado
+  const abierto = (p.cobros || []).filter(c => c.estado !== 'processed' && ahora - Date.parse(c.creado) > 40 * 60000).pop();
+  if (abierto && !pagadoDe(p) && !av.abandono) {
+    const its = prendas(p, await datosCache().catch(() => null));
+    await telegram(env, '⚠️ <b>Pago sin terminar · ' + h(p.folio) + '</b>\nAbrió el pago de ' + money(abierto.cobro) + ' (' + (TIPO_TXT[abierto.tipo] || '') + ') el ' + h(hora(abierto.creado)) + ' y no lo completó. Escríbele para ayudarle a terminar su compra.\n\n' + resumenTG(p, its));
+    av.abandono = new Date().toISOString(); cambio = true;
+  }
+  // saldo pendiente: ya llegó y no ha liquidado → recordatorio a los 3 y a los 7 días
+  if (p.etapa === 'llego' && faltaDe(p) > 0 && p.llegoEl) {
+    const dias = (ahora - Date.parse(p.llegoEl)) / DIA, n = av.recordatorios || 0;
+    if ((n === 0 && dias >= 3) || (n === 1 && dias >= 7)) {
+      const res = await correoCliente(env, p, 'recordatorio'), cli = cliente(p.hash);
+      await telegram(env, '🔔 <b>Saldo pendiente · ' + h(p.folio) + '</b>\n' + h(cli.nombre || 'El cliente') + ' debe ' + money(faltaDe(p)) + ' desde hace ' + Math.floor(dias) + ' días.' + (res.ok ? ' Le enviamos un recordatorio por correo.' : '') +
+        (cli.tel10 ? '\n<a href="https://wa.me/52' + cli.tel10 + '">Escribirle por WhatsApp</a>' : ''));
+      av.recordatorios = n + 1; cambio = true;
+    }
+  }
+  if (cambio) await guardarPedido(env, p);
+}
+const resumen = p => ({
+  folio: p.folio, hash: p.hash, creado: p.creado, borrador: !!p.borrador, ent: p.ent, sub: p.sub, envio: p.env, total: p.total, pagado: pagadoDe(p), falta: faltaDe(p), pagos: pagosDe(p),
+  etapa: p.etapa || '', historial: p.historial || [], guia: p.guia || '', paq: p.paq || '', rastreo: rastreo(p.paq, p.guia), correos: p.correos || [],
+  intentos: (p.cobros || []).filter(c => c.estado !== 'processed').map(c => ({ tipo: c.tipo, cobro: c.cobro, creado: c.creado, estado: c.estado || 'sin pagar', detalle: c.detalle || '' })),
+});
+const esDueno = (req, env) => !!env.PANEL_CLAVE && (req.headers.get('X-Clave') || '') === env.PANEL_CLAVE;
+
 export default {
-  async fetch(req, env) {
+  async scheduled(ev, env, ctx) { ctx.waitUntil(revisarTodo(env)); },
+  async fetch(req, env, ctx) {
     const url = new URL(req.url), origen = req.headers.get('Origin') || '';
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors(origen) });
     if (!env.MP_TOKEN) return json({ error: 'Falta la llave de Mercado Pago (MP_TOKEN) en Cloudflare.' }, 500, origen);
     try {
-      // lo que ve el cliente en el link de su pedido: cuánto pagó y cuándo
+      // lo que ve el cliente: cuánto pagó y cuándo; con los últimos 4 del teléfono, también en qué va su pedido (Rastrea tu pedido)
       if (url.pathname === '/estado') {
-        const folio = url.searchParams.get('folio') || '';
+        const folio = (url.searchParams.get('folio') || '').trim().toUpperCase();
         if (!/^DSM-[\w-]{4,20}$/.test(folio)) return json({ error: 'Folio no válido' }, 400, origen);
         if (url.searchParams.get('ver') === '1') { const diag = []; await buscarPagados(folio, env, diag); return json({ diag, guardado: !!(await leerPedido(env, folio)) }, 200, origen); }
-        return json(await pagadoFolio(env, folio), 200, origen);
+        const { ped, pagado, pagos } = await pagadoFolio(env, folio, ctx), tel = (url.searchParams.get('tel') || '').replace(/\D/g, '');
+        const out = { pagado, pagos };
+        if (ped && tel.length >= 4 && cliente(ped.hash).tel10.endsWith(tel.slice(-4)))
+          out.seguimiento = { etapa: ped.etapa || (pagado > 0 ? 'pagado' : ''), historial: ped.historial || [], guia: ped.guia || '', paq: ped.paq || '', rastreo: rastreo(ped.paq, ped.guia), hash: ped.hash, borrador: !!ped.borrador, total: ped.total, falta: faltaDe(ped) };
+        else if (url.searchParams.has('tel')) out.noEncontrado = true;
+        return json(out, 200, origen);
       }
-      // tu panel de pedidos (app Pedidos): pide tu clave (secreto PANEL_CLAVE en Cloudflare)
-      if (url.pathname === '/pedidos') {
+      // ---- tu panel (app Pedidos): todo pide tu clave (secreto PANEL_CLAVE en Cloudflare) ----
+      if (url.pathname.startsWith('/pedidos') || url.pathname === '/telegram' || url.pathname === '/revisar') {
         if (!env.PANEL_CLAVE) return json({ error: 'Falta poner tu clave del panel (PANEL_CLAVE) en Cloudflare.' }, 500, origen);
-        if ((req.headers.get('X-Clave') || '') !== env.PANEL_CLAVE) return json({ error: 'Clave incorrecta' }, 401, origen);
+        if (!esDueno(req, env)) return json({ error: 'Clave incorrecta' }, 401, origen);
         if (!env.PEDIDOS) return json({ error: 'Falta conectar el almacén de pedidos (PEDIDOS) en Cloudflare.' }, 500, origen);
-        const dias = Math.min(+url.searchParams.get('dias') || 120, 400), desde = Date.now() - dias * 864e5;
-        const lista = [], cupo = { n: 40 }; let cursor;
+      }
+      if (url.pathname === '/pedidos') {
+        const dias = Math.min(+url.searchParams.get('dias') || 120, 400), desde = Date.now() - dias * DIA;
+        const lista = [], cupo = { n: 30 }; let cursor;
         do {
           const r = await env.PEDIDOS.list({ prefix: 'p:', cursor }); cursor = r.list_complete ? null : r.cursor;
           for (const k of r.keys) { const p = await env.PEDIDOS.get(k.name, 'json'); if (p && Date.parse(p.creado) >= desde) lista.push(p); }
         } while (cursor);
-        for (const p of lista) await actualizar(env, p, cupo);
-        const out = lista.map(p => { const pagos = pagosDe(p), pagado = pagos.reduce((a, x) => a + x.neto, 0);
-          return { folio: p.folio, hash: p.hash, creado: p.creado, borrador: !!p.borrador, sub: p.sub, envio: p.env, total: p.total, pagado, falta: Math.max(0, p.total - pagado), pagos,
-            intentos: (p.cobros || []).filter(c => c.estado !== 'processed').map(c => ({ tipo: c.tipo, cobro: c.cobro, creado: c.creado, estado: c.estado || 'sin pagar', detalle: c.detalle || '' })) }; })
-          .sort((a, b) => Date.parse(b.creado) - Date.parse(a.creado));
-        return json({ pedidos: out }, 200, origen);
+        for (const p of lista) { const nuevos = await actualizar(env, p, cupo); if (nuevos.length) ctx.waitUntil(avisarPagos(env, p, nuevos)); }
+        const tg = !!(env.TG_TOKEN && (env.TG_CHAT || await env.PEDIDOS.get('cfg:tg')));
+        return json({ pedidos: lista.map(resumen).sort((a, b) => Date.parse(b.creado) - Date.parse(a.creado)), config: { telegram: tg, telegramLlave: !!env.TG_TOKEN, correo: !!env.RESEND_KEY } }, 200, origen);
       }
+      // cambiar la etapa del pedido (En camino, Llegó, Enviado con guía, Entregado) y avisar al cliente por correo
+      if (url.pathname === '/pedidos/etapa' && req.method === 'POST') {
+        const b = await req.json(), ped = await leerPedido(env, b.folio);
+        if (!ped) return json({ error: 'No encontré ese pedido' }, 404, origen);
+        if (!ETAPAS[b.etapa]) return json({ error: 'Etapa no válida' }, 400, origen);
+        const ahora = new Date().toISOString();
+        ped.etapa = b.etapa;
+        if (b.etapa === 'enviado') { ped.paq = PAQ[b.paq] ? b.paq : (ped.ent === 'x' ? 'dhl' : ped.ent === 'm' ? 'mty' : 'fedex'); ped.guia = String(b.guia || '').trim().slice(0, 40); }
+        if (b.etapa === 'llego') { ped.llegoEl = ahora; ped.avisos = { ...(ped.avisos || {}), recordatorios: 0 }; }
+        (ped.historial = ped.historial || []).push({ etapa: b.etapa, fecha: ahora, ...(b.etapa === 'enviado' ? { guia: ped.guia, paq: ped.paq } : {}) });
+        let correo = null;
+        if (b.avisar !== false && b.etapa !== 'pagado') correo = await correoCliente(env, ped, b.etapa);
+        await guardarPedido(env, ped);
+        return json({ ok: true, correo, pedido: resumen(ped) }, 200, origen);
+      }
+      // conectar tu Telegram: le escribes cualquier cosa a tu bot y aquí se guarda tu chat
+      if (url.pathname === '/telegram' && req.method === 'POST') {
+        const b = await req.json().catch(() => ({}));
+        if (!env.TG_TOKEN) return json({ error: 'Falta poner la llave de tu bot (TG_TOKEN) en Cloudflare.' }, 400, origen);
+        if (b.accion === 'conectar') {
+          const r = await (await fetch('https://api.telegram.org/bot' + env.TG_TOKEN + '/getUpdates')).json().catch(() => ({}));
+          const ult = (r.result || []).map(u => (u.message || u.my_chat_member || {}).chat).filter(c => c && c.type === 'private').pop();
+          if (!ult) return json({ error: 'Primero abre tu bot en Telegram y mándale un mensaje (por ejemplo: hola). Luego vuelve a picar Conectar.' }, 400, origen);
+          await env.PEDIDOS.put('cfg:tg', String(ult.id));
+        }
+        const res = await telegram(env, '✅ <b>Listo.</b> Aquí te llegarán los avisos de tus pedidos de DEALER SPORTS MX.');
+        return json(res.ok ? { ok: true } : { error: 'No se pudo mandar el mensaje de prueba' }, res.ok ? 200 : 400, origen);
+      }
+      if (url.pathname === '/revisar') return json(await revisarTodo(env), 200, origen);
       if (url.pathname === '/cobro' && req.method === 'POST') {
         const b = await req.json();
         const ped = leerHash(b.hash);
@@ -168,7 +402,7 @@ export default {
         const total = sub + env_, anticipo = pct => redondear(sp * pct / 100, aj.red || 50);
         let neto, concepto, tipo;
         if (b.tipo === 'resto') {
-          neto = total - (await pagadoFolio(env, b.folio)).pagado; concepto = 'Resto del pedido ' + b.folio; tipo = 'resto';
+          neto = total - (await pagadoFolio(env, b.folio, ctx)).pagado; concepto = 'Resto del pedido ' + b.folio; tipo = 'resto';
           if (neto <= 0) return json({ error: 'Este pedido ya está pagado completo.' }, 400, origen);
         } else {
           const todo = b.modo === 'todo' || sp <= 0;
@@ -202,7 +436,7 @@ export default {
           if (r.ok && j.checkout_url) break;
         }
         if (!r.ok || !j.checkout_url) return json({ error: 'Mercado Pago no respondió, intenta otra vez', detalle: j.message || j.errors || '' }, 502, origen);
-        // se guarda el pedido (con su link: prendas, dirección, envío) y este cobro, para tu panel
+        // se guarda el pedido (con su link: prendas, dirección, correo, envío) y este cobro, para tu panel y los avisos
         const ahora = new Date().toISOString();
         const g = (await leerPedido(env, b.folio)) || { folio: b.folio, creado: ahora, cobros: [] };
         Object.assign(g, { hash: b.hash, borrador: !!b.borrador, sub, env: env_, total, ent: ped.ent });

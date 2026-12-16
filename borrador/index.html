@@ -444,7 +444,7 @@ footer .c{text-align:center;color:var(--muted);font-size:12px}
 </main>
 
 <footer class="pie">
-  <button id="ftTerm">Términos</button><span aria-hidden="true">·</span><button id="ftCto">Contacto</button><span aria-hidden="true">·</span><a id="ftIg" target="_blank" rel="noopener">Instagram</a>
+  <button id="ftTerm">Términos</button><span aria-hidden="true">·</span><button id="ftCto">Contacto</button><span aria-hidden="true" class="rastSep" hidden>·</span><button id="ftRast" hidden>Rastrea tu pedido</button><span aria-hidden="true">·</span><a id="ftIg" target="_blank" rel="noopener">Instagram</a>
 </footer>
 
 
@@ -462,7 +462,7 @@ footer .c{text-align:center;color:var(--muted);font-size:12px}
     <button data-go="acc">Accesorios</button>
     <button data-go="rebajas">Rebajas</button>
     <span id="mFavs" hidden></span>
-    <div class="mlinks"><button data-go="terminos">Términos y condiciones</button><button data-go="contacto">Contacto</button></div>
+    <div class="mlinks"><button data-go="rastrear" class="rastBtn" hidden>Rastrea tu pedido</button><button data-go="terminos">Términos y condiciones</button><button data-go="contacto">Contacto</button></div>
   </div>
 </div></div>
 
@@ -486,6 +486,17 @@ footer .c{text-align:center;color:var(--muted);font-size:12px}
 <div class="ov" id="ovPedido" hidden><div class="pn" role="dialog" aria-modal="true" aria-labelledby="pdTit">
   <div class="pn-h"><h2 id="pdTit">Pedido</h2><button class="ib" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="pn-b" id="pdBody"></div>
+</div></div>
+
+<!-- rastrea tu pedido: folio + últimos 4 del teléfono → abre su pedido con en qué va y su guía -->
+<div class="ov centro" id="ovRastreo" hidden><div class="pn" role="dialog" aria-modal="true" aria-labelledby="rsTit">
+  <div class="pn-h"><h2 id="rsTit">Rastrea tu pedido</h2><button class="ib" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <form class="pn-b" id="rsForm">
+    <p class="note" style="margin:0 0 10px">Escribe tu número de pedido y los últimos 4 dígitos de tu teléfono.</p>
+    <label class="lbl" style="display:block">Número de pedido<input class="in" id="rsFolio" placeholder="DSM-1512-1234" autocapitalize="characters" autocomplete="off"></label>
+    <label class="lbl" style="display:block;margin-top:8px">Últimos 4 dígitos de tu teléfono<input class="in" id="rsTel" inputmode="numeric" maxlength="4" placeholder="1234" autocomplete="off"></label>
+    <button class="btn full" type="submit" style="margin-top:14px">Ver mi pedido</button>
+  </form>
 </div></div>
 
 <!-- contacto -->
@@ -1285,6 +1296,7 @@ function ir(g,desdeHistorial){
   if(!g) return;
   if(g==='terminos'){ abrir('ovTerm'); return; }
   if(g==='contacto'){ abrir('ovContacto'); return; }
+  if(g==='rastrear'){ abrir('ovRastreo'); setTimeout(()=>{ const f=$('#rsFolio'); if(f&&!f.value) f.focus(); },50); return; }
   if(g==='pago'){ pintarPago(); abrir('ovPago'); return; }
   if(g==='inicio'){ modo(true); window.scrollTo(0,0); if(!desdeHistorial&&vistaActual!=='inicio') try{ history.pushState({ir:'inicio'},'',location.pathname+location.search); }catch(e){} vistaActual='inicio'; return; }
   // cada opción empieza limpia (el orden se queda como lo dejaste)
@@ -1321,6 +1333,17 @@ document.querySelectorAll('#ovMenu .mdesp').forEach(b=>b.addEventListener('click
   b.setAttribute('aria-expanded',String(ab)); $('#'+b.getAttribute('aria-controls')).hidden=!ab; }));
 $('#ftTerm').addEventListener('click',()=>ir('terminos'));
 $('#ftCto').addEventListener('click',()=>ir('contacto'));
+$('#ftRast').addEventListener('click',()=>ir('rastrear'));
+$('#rsForm').addEventListener('submit',async e=>{ e.preventDefault(); const b=e.target.querySelector('button[type=submit]');
+  const fol=$('#rsFolio').value.trim().toUpperCase().replace(/\s+/g,''), tel=$('#rsTel').value.replace(/\D/g,'');
+  if(!/^DSM-[\w-]{4,20}$/.test(fol)){ toast('Escribe tu número de pedido, por ejemplo DSM-1512-1234'); return; }
+  if(tel.length!==4){ toast('Escribe los últimos 4 dígitos de tu teléfono'); return; }
+  b.disabled=true; b.textContent='Buscando…';
+  try{ const r=await fetch(TIENDA.tarjeta.servidor.replace(/\/$/,'')+'/estado?folio='+encodeURIComponent(fol)+'&tel='+tel); const j=await r.json();
+    if(!j.seguimiento) throw new Error('No encontramos un pedido con esos datos. Revisa tu número de pedido o escríbenos por WhatsApp.');
+    cerrar('ovRastreo'); verPedido(j.seguimiento.hash);
+  }catch(err){ toast(err.message||'No pudimos buscar tu pedido, intenta otra vez'); }
+  b.disabled=false; b.textContent='Ver mi pedido'; });
 $('#brand').addEventListener('click',e=>{ e.preventDefault(); ir('inicio'); });
 $('#ovMenu').addEventListener('click',e=>{ const b=e.target.closest('[data-go]'); if(!b) return; cerrar('ovMenu'); ir(b.dataset.go); });
 $('#btnBuscar').addEventListener('click',()=>{ abrir('ovBuscar'); $('#q').value=''; buscar(); setTimeout(()=>$('#q').focus(),60); });
@@ -1508,8 +1531,8 @@ function envioNuevo(t){ const gratis=t.sub>(+TIENDA.gratisMas||Infinity), s=v=>'
 /* ---------- dirección de envío (borrador): como Vaelite, pero empieza por el código postal y se acuerda de ti ---------- */
 // con el C.P. se llenan solos el estado y la lista de colonias; si no es de Nuevo León se quita "Monterrey a domicilio";
 // se guarda en este celular para la próxima compra y viaja dentro del link del pedido y del WhatsApp (lista para hacer la guía)
-let dir=Object.assign({tel:'',cp:'',col:'',ciudad:'',edo:'',calle:'',ext:'',int:'',ref:''},LS.get('dir',{})), coloniasCP=[];
-const DIR_K=['tel','cp','col','ciudad','edo','calle','ext','int','ref'];
+let dir=Object.assign({tel:'',cp:'',col:'',ciudad:'',edo:'',calle:'',ext:'',int:'',ref:'',mail:''},LS.get('dir',{})), coloniasCP=[];
+const DIR_K=['tel','cp','col','ciudad','edo','calle','ext','int','ref','mail']; // el correo va al final (los links viejos siguen sirviendo)
 const ESTADOS=['Aguascalientes','Baja California','Baja California Sur','Campeche','Chiapas','Chihuahua','Ciudad de México','Coahuila','Colima','Durango','Estado de México','Guanajuato','Guerrero','Hidalgo','Jalisco','Michoacán','Morelos','Nayarit','Nuevo León','Oaxaca','Puebla','Querétaro','Quintana Roo','San Luis Potosí','Sinaloa','Sonora','Tabasco','Tamaulipas','Tlaxcala','Veracruz','Yucatán','Zacatecas'];
 const esNL=cp=>/^6[4-7]\d{3}$/.test(cp||'');
 const llano=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().trim();
@@ -1537,9 +1560,10 @@ function formEnvio(){ const op=' <span style="font-weight:500;text-transform:non
     '<p class="lbl" style="margin-top:14px">¿Quién lo recibe?</p>'+
     '<label class="lbl" style="display:block;margin-top:8px">Nombre completo<input class="in" id="bNombre" value="'+esc(nombre)+'" placeholder="Como en tu INE (la paquetería lo puede pedir)" autocomplete="name"></label>'+
     f('tel','Teléfono (WhatsApp)','inputmode="tel" maxlength="14" placeholder="10 dígitos" autocomplete="tel-national"')+
-    '<p class="note" style="margin:6px 0 10px">Guardamos tu dirección en este celular para tu próxima compra.</p>'; }
-const DIR_REQ=[['cp','código postal'],['col','colonia'],['ciudad','ciudad'],['edo','estado'],['calle','calle'],['ext','número exterior'],['tel','teléfono']];
-function faltaDir(){ const f=DIR_REQ.filter(([k])=>k==='cp'?!/^\d{5}$/.test(dir.cp):k==='tel'?String(dir.tel).replace(/\D/g,'').length<10:!String(dir[k]||'').trim());
+    f('mail','Correo electrónico','type="email" inputmode="email" autocomplete="email" autocapitalize="off" placeholder="tucorreo@ejemplo.com"')+
+    '<p class="note" style="margin:6px 0 10px">Te enviaremos la confirmación y tu número de guía a tu correo. Guardamos tus datos en este celular para tu próxima compra.</p>'; }
+const DIR_REQ=[['cp','código postal'],['col','colonia'],['ciudad','ciudad'],['edo','estado'],['calle','calle'],['ext','número exterior'],['tel','teléfono'],['mail','correo']];
+function faltaDir(){ const f=DIR_REQ.filter(([k])=>k==='mail'?!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(dir.mail||'').trim()):k==='cp'?!/^\d{5}$/.test(dir.cp):k==='tel'?String(dir.tel).replace(/\D/g,'').length<10:!String(dir[k]||'').trim());
   if(!String(nombre||'').trim()) f.unshift(['nombre','nombre']); return f; }
 function revisarDir(){ const f=faltaDir(); if(!f.length) return true;
   f.forEach(([k])=>{ const el=k==='nombre'?$('#bNombre'):document.querySelector('#bolsaBody [data-dir="'+k+'"]'); if(el) el.classList.add('falta'); });
@@ -1669,7 +1693,7 @@ function verPedido(h){
     '<p class="note">Pago: '+(pag==='o'?'Depósito en efectivo':pag==='c'||pag==='k'?'Tarjeta':'Transferencia')+' · Precios del momento del pedido.</p>'+
     (tarjetaOn()?'<div id="pdPago"></div>':'');
   abrir('ovPedido');
-  if(tarjetaOn()) pintarPagoPedido({folio:fol,hash:h,total:sub+env,anticipo:hoy,items});
+  if(tarjetaOn()) pintarPagoPedido({folio:fol,hash:h,total:sub+env,anticipo:hoy,items,tel:(dd&&dd.tel)||'',sp:items.some(x=>x.p&&sobrePedido(x.p))});
 }
 // en el link del pedido: cuánto lleva pagado y botón para pagar lo que falta (tarjeta o transferencia)
 // el servidor le pregunta a Mercado Pago lo que ya entró con tarjeta para ese folio; sin servidor (modo prueba) se supone que ya dio el anticipo
@@ -1680,12 +1704,21 @@ function listaPagos(pagos){ if(!pagos||!pagos.length) return '';
   return '<div style="margin:4px 0 8px;font-size:13px;color:var(--muted)">'+pagos.map(p=>{ const f=p.fecha?new Date(p.fecha):null;
     return '<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0"><span>'+esc([f?f.toLocaleDateString('es-MX',{day:'numeric',month:'short'})+', '+f.toLocaleTimeString('es-MX',{hour:'numeric',minute:'2-digit'}):'',
       {anticipo:'Anticipo',completo:'Pago completo',resto:'Resto'}[p.tipo]||'Pago',(MARCA_TARJ[p.tarjeta]||p.tarjeta||'')+(p.meses>1?' a '+p.meses+' meses':'')].filter(Boolean).join(' · '))+'</span><span>'+money(p.neto)+'</span></div>'; }).join('')+'</div>'; }
+// en qué va el pedido (lo marca el dueño en su app Pedidos): pago recibido → en camino → llegó → enviado (con guía) → entregado
+const ETAPA_TXT={pagado:'Pago recibido',camino:'En camino',llego:'Llegó a Monterrey',enviado:'Enviado',entregado:'Entregado'}, PAQ_TXT={dhl:'DHL',fedex:'FedEx',estafeta:'Estafeta',mty:'A domicilio en Monterrey'};
+function lineaSeguimiento(seg,conSP){ if(!seg||!seg.etapa) return '';
+  let pasos=conSP?['pagado','camino','llego','enviado','entregado']:['pagado','enviado','entregado']; if(!pasos.includes(seg.etapa)) pasos=['pagado','camino','llego','enviado','entregado'];
+  const i=pasos.indexOf(seg.etapa), cuando=e=>{ const x=(seg.historial||[]).filter(y=>y.etapa===e).pop(); return x?new Date(x.fecha).toLocaleDateString('es-MX',{day:'numeric',month:'short'}):''; };
+  return '<p class="lbl" style="margin-top:16px">Tu pedido</p><div style="margin:4px 0 6px">'+pasos.map((e,k)=>'<div style="display:flex;align-items:center;gap:10px;padding:4px 0;'+(k>i?'color:var(--muted)':'font-weight:700')+'">'+
+      '<span style="width:12px;height:12px;border-radius:50%;flex:none;'+(k<=i?'background:var(--ink)':'border:2px solid var(--line)')+'"></span><span style="flex:1;font-size:14px">'+ETAPA_TXT[e]+'</span><small style="font-weight:500;color:var(--muted)">'+(k<=i?cuando(e):'')+'</small></div>').join('')+'</div>'+
+    (seg.guia&&['enviado','entregado'].includes(seg.etapa)?'<div class="pay" style="margin:8px 0 0"><b>Guía '+esc(PAQ_TXT[seg.paq]||'')+'</b><p style="margin:4px 0 0;font-size:16px;font-weight:700;letter-spacing:.03em">'+esc(seg.guia)+'</p>'+
+      (seg.rastreo?'<a class="btn full" style="margin-top:10px" target="_blank" rel="noopener" href="'+esc(seg.rastreo)+'">Rastrear mi pedido</a>':'')+'</div>':''); }
 async function pintarPagoPedido(ctx){ pdCtx=ctx; const box=$('#pdPago'); if(!box) return; const t=TIENDA.tarjeta;
   let pagado=null; box.innerHTML='<p class="note">Revisando tus pagos…</p>';
-  if(t.servidor){ try{ const r=await fetch(t.servidor.replace(/\/$/,'')+'/estado?folio='+encodeURIComponent(ctx.folio)); const j=await r.json(); pagado=+j.pagado||0; ctx.pagos=j.pagos||[]; }catch(e){ pagado=null; } }
+  if(t.servidor){ try{ const tel4=String(ctx.tel||'').replace(/\D/g,'').slice(-4); const r=await fetch(t.servidor.replace(/\/$/,'')+'/estado?folio='+encodeURIComponent(ctx.folio)+(tel4.length===4?'&tel='+tel4:'')); const j=await r.json(); pagado=+j.pagado||0; ctx.pagos=j.pagos||[]; ctx.seg=j.seguimiento||null; }catch(e){ pagado=null; } }
   else pagado=ctx.anticipo; // modo prueba
   ctx.pagado=pagado; const falta=pagado==null?null:Math.max(0,ctx.total-pagado); ctx.falta=falta;
-  box.innerHTML='<p class="lbl" style="margin-top:16px">Tu pago</p>'+
+  box.innerHTML=lineaSeguimiento(ctx.seg,ctx.sp)+'<p class="lbl" style="margin-top:16px">Tu pago</p>'+
     (pagado==null?'<p class="note">No pudimos revisar tus pagos ahorita. Si ya pagaste, mándanos tu comprobante por WhatsApp.</p>':
     '<div class="tot"><span>Ya pagaste'+(t.servidor?' con tarjeta':' (ejemplo, modo prueba)')+'</span><span>'+money(pagado)+'</span></div>'+listaPagos(ctx.pagos)+
     (falta>0?'<div class="tot apt-tot"><span>Te falta</span><span>'+money(falta)+'</span></div>'+
@@ -1817,6 +1850,7 @@ fetch(ARRIBA+'datos.json',{cache:'no-cache'}).then(r=>r.ok?r.json():{productos:[
   ['hombre','mujer'].forEach(l=>{ $('#m'+(l==='hombre'?'Hombre':'Mujer')).innerHTML=[['','Ver todo']].concat(TIENDA.chips[l].map(c=>[c,c])).map(c=>'<button data-go="l:'+l+'|'+esc(c[0])+'">'+esc(c[1])+'</button>').join(''); });
   $('#mMarcas').innerHTML=TIENDA.menuMarcas.map(m=>'<button data-go="'+esc(m[1])+'">'+esc(m[0])+'</button>').join('');
   renderInicio(); render(); quitarIntro();
+  if(tarjetaOn()) document.querySelectorAll('#ftRast,.rastSep,.rastBtn').forEach(e=>e.hidden=false);
   const qp=new URLSearchParams(location.search), pend=LS.get('pagoPend',null);
   // de regreso de Mercado Pago (?pago=…&status=…): se abre su pedido con el aviso del pago
   if(qp.has('pago')&&tarjetaOn()&&pend&&pend.hash){ const st=qp.get('status')||qp.get('collection_status')||qp.get('pago');
@@ -1825,8 +1859,8 @@ fetch(ARRIBA+'datos.json',{cache:'no-cache'}).then(r=>r.ok?r.json():{productos:[
     verPedido(pend.hash);
     const ok=st==='approved', esp=st==='pending'||st==='in_process';
     $('#pdBody').insertAdjacentHTML('afterbegin','<p class="plazo-aviso" style="margin:0 0 12px;font-weight:700;color:var(--ink)">'+
-      (ok?'¡Pago recibido! Tu pago con tarjeta quedó listo.':esp?'Tu pago está en revisión de Mercado Pago. Te avisamos en cuanto se apruebe.':'El pago no se completó. Puedes intentar otra vez o pagar por transferencia.')+'</p>'+
-      (ok?'<a class="btn full" style="margin-bottom:12px" target="_blank" rel="noopener" href="'+esc(wa('Hola, ya pagué con tarjeta mi pedido *'+pend.folio+'* ('+(pend.tipo==='resto'?'el resto':'hoy')+').\n\nVer pedido:\n'+location.origin+location.pathname+'#pedido='+pend.hash))+'">Avisar por WhatsApp</a>':''));
+      (ok?'¡Pago recibido! Gracias por tu compra.<span style="display:block;font-weight:500;margin-top:4px">Te enviamos la confirmación a tu correo y ahí te avisaremos cada avance de tu pedido. No necesitas enviarnos comprobante.</span>':esp?'Tu pago está en revisión de Mercado Pago. Te avisamos en cuanto se apruebe.':'El pago no se completó. Puedes intentar otra vez o pagar por transferencia.')+'</p>'+
+      (ok?'<a class="btn o full" style="margin-bottom:12px" target="_blank" rel="noopener" href="'+esc(wa('Hola, tengo una duda sobre mi pedido *'+pend.folio+'*.\n\nVer pedido:\n'+location.origin+location.pathname+'#pedido='+pend.hash))+'">¿Dudas? Escríbenos por WhatsApp</a>':''));
   }
   else if((location.hash||'').startsWith('#pedido=')) verPedido(location.hash.slice(8));
   else if((location.hash||'').startsWith('#ir=')) ir(decodeURIComponent(location.hash.slice(4)),true); // link directo a una sección
