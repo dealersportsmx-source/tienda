@@ -323,8 +323,8 @@ async function revisarTodo(env) {
 }
 async function avisosPendientes(env, p) {
   const av = p.avisos = p.avisos || {}, ahora = Date.now(); let cambio = false;
-  // pago sin terminar: abrió Mercado Pago hace más de 40 min, no ha pagado nada y no se te ha avisado
-  const abierto = (p.cobros || []).filter(c => c.estado !== 'processed' && ahora - Date.parse(c.creado) > 40 * 60000).pop();
+  // pago sin terminar: abrió Mercado Pago hace más de 1 hora, no ha pagado nada y no se te ha avisado
+  const abierto = (p.cobros || []).filter(c => c.estado !== 'processed' && ahora - Date.parse(c.creado) > 60 * 60000).pop();
   if (abierto && !pagadoDe(p) && !av.abandono) {
     const its = prendas(p, await datosCache().catch(() => null));
     await telegram(env, '⚠️ <b>Pago sin terminar · ' + h(p.folio) + '</b>\nAbrió el pago de ' + money(abierto.cobro) + ' (' + (TIPO_TXT[abierto.tipo] || '') + ') el ' + h(hora(abierto.creado)) + ' y no lo completó. Aceptó que lo contacten sobre este pedido: si quieres, escríbele una sola vez desde tu app Pedidos.\n\n' + resumenTG(p, its));
