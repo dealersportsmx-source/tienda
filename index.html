@@ -742,8 +742,8 @@ function enRebaja(p){ return precioAntes(p)>+p.precio; }
 function usarColor(p,c){ if(!c||c.precio==null) return; p.precio=c.precio; p.precioAntes=c.antes||0; p.oferta=c.antes>c.precio; p.precioBase=c.antes||c.precio; if(c.desc) p.desc=c.desc; else delete p.desc; }
 // si la prenda solo está en Rebajas, su link de siempre (sin ~r) abre la de Rebajas
 const prenda=id=>P.find(x=>x.id===id)||REB.find(x=>x.id===id||x.id===id+'~r');
-// Rebajas: basta una talla disponible entre XS y XL en ese color (accesorios y talla única siempre cuentan)
-function tallasRebOk(p,c){ if(sinTalla(p,c)) return true; const ts=c.tallasTodas||c.tallas||{}; return Object.keys(ts).some(t=>{ const x=String(t).toUpperCase().replace(/\s+/g,''); return ['XS','S','M','L','XL'].includes(x)&&(p.estado!=='disponible'||(+ts[t]||0)>0); }); }
+// Rebajas: el color necesita al menos 2 tallas disponibles entre XS y XL (regla del dueño, 17-dic-2026; antes bastaba 1). Accesorios y talla única siempre cuentan
+function tallasRebOk(p,c){ if(sinTalla(p,c)) return true; const ts=c.tallasTodas||c.tallas||{}; return Object.keys(ts).filter(t=>{ const x=String(t).toUpperCase().replace(/\s+/g,''); return ['XS','S','M','L','XL'].includes(x)&&(p.estado!=='disponible'||(+ts[t]||0)>0); }).length>=2; }
 /* Rebajas: cada prenda con colores en rebaja sale aparte, solo con esos colores y con TODAS sus tallas (también 2XL y 3XL);
    en Sobre pedido se queda con todos sus colores. Se esconde cuando ya no queda ninguna talla de XS a XL.
    Gymshark: el color en rebaja que ya no tiene tallas de XS a XL se vende a precio normal. */
