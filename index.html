@@ -689,7 +689,7 @@ const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const money=v=>'$'+Math.round(+v||0).toLocaleString('en-US');
 const MESES=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
 const DIAS=['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
-const ORDEN_T=['XS','S','M','L','XL','2XL','3XL'];
+const ORDEN_T=['XXS','XS','S','M','L','XL','2XL','3XL'];
 const LS={get(k,d){try{return JSON.parse(localStorage.getItem('fwmx_'+k))??d;}catch(e){return d;}},set(k,v){try{localStorage.setItem('fwmx_'+k,JSON.stringify(v));}catch(e){}}};
 const wa=t=>'https://wa.me/'+TIENDA.whatsapp+'?text='+encodeURIComponent(t);
 const ig='https://www.instagram.com/'+TIENDA.instagram+'/';
@@ -702,7 +702,7 @@ let P=[], PT=[], REB=[], linea=LS.get('linea',''), cat='', vista='', orden='nuev
    '' = no se reconoce: se usa la categoría del Catálogo y en modo administrador sale "Revisar tipo". Si la eliges a mano en el Catálogo, esa manda.
    La ropa interior (briefs, boxers) va en Accesorios. */
 function tipoPorNombre(nombre,linea){
-  const s=String(nombre||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/cap sleeves?/g,'sleeve');
+  const s=String(nombre||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/cap sleeves?/g,'sleeve').replace(/short sleeves?/g,'sleeve');
   const t=re=>re.test(s), mujer=linea!=='hombre';
   if(t(/\b(jugs?|bottles?|botellas?|termos?|tumblers?|shakers?|hats?|caps?|gorras?|snapbacks?|beanies?|socks?|calcetas?|calcetines|bags?|backpacks?|mochilas?|duffles?|straps?|keychains?|llaveros?|necklaces?|bracelets?|chains?|belts?|gloves?|guantes|towels?|toallas?|wallets?|briefs?|boxers?|underwear|calzones?|trusas?|bralettes?|thongs?|holdalls?|totes?|crossbody|headbands?|sweatbands?|wrist|crew singles?)\b/)) return 'Accesorios';
   if(t(/compression|compresion/)) return 'Compresión';
@@ -714,8 +714,14 @@ function tipoPorNombre(nombre,linea){
   if(mujer&&t(/\b(flares?)\b/)) return 'Leggings';
   if(mujer&&t(/\b(skirts?|skorts?|faldas?)\b/)) return 'Shorts';
   if(t(/\b(tanks?|sleeveless|stringers?|cut-?offs?)\b/)) return 'Tank tops';
+  // "Zip Front Top" de mujer es un top sin mangas, no sudadera
+  if(mujer&&t(/\bzip front\b/)&&t(/\btops?\b/)&&!t(/hoodies?|jackets?|sweatshirts?|tracktops?/)) return 'Tank tops';
+  // playera de cuello redondo ("Crew Neck Tee"): el "crew" no la vuelve sudadera
+  if(t(/crewnecks?|\bcrews?\b/)&&t(/\b(tees?|t-?shirts?)\b/)&&!t(/hoodies?|sweatshirts?|pullovers?|jackets?/)) return mujer&&t(/\bcrop/)?'Crop tops':'Playeras';
   if(t(/hoodies?|zip-?ups?|\bzips?\b|quarter-?zips?|sweatshirts?|crewnecks?|\bcrews?\b|sudaderas?|jackets?|chamarras?|chaquetas?|windbreakers?|puffers?|pullovers?/)) return 'Hoodies';
   if(t(/leggings?/)) return 'Leggings';
+  // largo del pants (Short / Tall / Regular): "Wide Leg Pants Short" sigue siendo pants
+  if(t(/\b(pants?|joggers?|sweatpants|trousers?)\b/)&&!t(/\bshorts\b/)) return 'Pants';
   if(t(/\b(shorts?|jorts|bikers?)\b/)) return 'Shorts';
   if(t(/\b(pants?|joggers?|sweatpants|sweats|jeans?|trousers?|pantalon(es)?)\b/)) return 'Pants';
   if(t(/\b(sweaters?|sueteres?|cardigans?)\b/)) return 'Hoodies';
@@ -734,7 +740,8 @@ function sinAcento(s){ return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,
 function enRebaja(p){ return precioAntes(p)>+p.precio; }
 // cada color lleva su precio: la prenda muestra el del color elegido
 function usarColor(p,c){ if(!c||c.precio==null) return; p.precio=c.precio; p.precioAntes=c.antes||0; p.oferta=c.antes>c.precio; p.precioBase=c.antes||c.precio; if(c.desc) p.desc=c.desc; else delete p.desc; }
-const prenda=id=>P.find(x=>x.id===id)||REB.find(x=>x.id===id);
+// si la prenda solo está en Rebajas, su link de siempre (sin ~r) abre la de Rebajas
+const prenda=id=>P.find(x=>x.id===id)||REB.find(x=>x.id===id||x.id===id+'~r');
 // Rebajas: basta una talla disponible entre XS y XL en ese color (accesorios y talla única siempre cuentan)
 function tallasRebOk(p,c){ if(sinTalla(p,c)) return true; const ts=c.tallasTodas||c.tallas||{}; return Object.keys(ts).some(t=>{ const x=String(t).toUpperCase().replace(/\s+/g,''); return ['XS','S','M','L','XL'].includes(x)&&(p.estado!=='disponible'||(+ts[t]||0)>0); }); }
 /* Rebajas: cada prenda con colores en rebaja sale aparte, solo con esos colores y con TODAS sus tallas (también 2XL y 3XL);
@@ -1895,8 +1902,12 @@ fetch(ARRIBA+'datos.json',{cache:'no-cache'}).then(r=>r.ok?r.json():{productos:[
   TIENDA.masVendido=!!ini.masVendido;
   aplicarDescuentos(descuentosDe(d.ajustes)); // va después del redondeo, para usar el tuyo
   armarRebajas(enRebajas);
+  /* Rebajas solo en Rebajas (regla del dueño, 17-dic-2026): en Sobre pedido cada prenda sale solo con sus colores a precio normal;
+     si todos sus colores están en rebaja, sale únicamente en Rebajas. Preventa y Entrega inmediata no cambian. */
+  P=P.filter(p=>{ if(p.estado==='disponible'||p.estado==='early') return true; const cs=p.colores||[], n=cs.filter(c=>!(c.antes>c.precio));
+    if(!n.length) return false; if(n.length<cs.length){ p.colores=n; usarColor(p,n[0]); return p.forzar||!pocasTallas(p); } return true; });
   pintarTerminos();
-  const ids=new Set(P.map(p=>p.id)); favs=new Set([...favs].filter(id=>ids.has(id))); guardarFavs();
+  const ids=new Set(P.map(p=>p.id).concat(REB.map(p=>p.id))); favs=new Set([...favs].filter(id=>ids.has(id))); guardarFavs();
   // menú: HOMBRE y MUJER con sus tipos de prenda (TIENDA.chips) y MARCAS con tu lista fija
   ['hombre','mujer'].forEach(l=>{ $('#m'+(l==='hombre'?'Hombre':'Mujer')).innerHTML=[['','Ver todo']].concat(TIENDA.chips[l].map(c=>[c,c])).map(c=>'<button data-go="l:'+l+'|'+esc(c[0])+'">'+esc(c[1])+'</button>').join(''); });
   $('#mMarcas').innerHTML=TIENDA.menuMarcas.map(m=>'<button data-go="'+esc(m[1])+'">'+esc(m[0])+'</button>').join('');
