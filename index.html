@@ -1436,7 +1436,9 @@ function pintarProducto(){
   const d=dropDate(p);
   const nota=p.estado==='early'?(d?(d>new Date()?'Preventa abierta: cierra el '+DIAS[d.getDay()]+' '+d.getDate()+' de '+MESES[d.getMonth()]+'. Apártala antes del cierre.':'La preventa ya cerró. Escríbenos y vemos si aún la conseguimos.'):'Preventa abierta. Apártala antes del cierre.')
     :p.estado==='preventa'?'Se aparta con anticipo. Te avisamos cuando llegue.'
-    :p.estado==='camino'?('Ya viene en camino'+(p.llegaFecha?', llega aprox. el '+fecha(p.llegaFecha):'')+'. Apártala desde ahora.'):'';
+    :p.estado==='camino'?('Ya viene en camino'+(p.llegaFecha?', llega aprox. el '+fecha(p.llegaFecha):'')+'. Apártala desde ahora.')
+    :p.estado==='disponible'&&p.llegaFecha&&new Date(p.llegaFecha)>new Date()?'Llega a Monterrey aprox. el '+fecha(p.llegaFecha)+'; se envía en cuanto llegue.':'';
+
   const notaF=[nota,enRebaja(p)&&esGym(p)?AVISO_REB+'.':''].filter(Boolean).join(' '); $('#pvNote').hidden=!notaF; $('#pvNote').textContent=notaF;
   const cs=(p.colores||[]).filter(x=>x.nombre);
   $('#pvColorsBox').hidden=cs.length<1; $('#pvColorName').textContent=c.nombre||'';
@@ -1549,8 +1551,9 @@ const DIAS_ENVIO={mty:[0,1],nacional:[3,7],express:[1,3]};
 const masDias=(d,n)=>{ d=new Date(d); d.setDate(d.getDate()+n); return d; };
 function masHabiles(d,n){ d=new Date(d); while(n>0){ d.setDate(d.getDate()+1); if(d.getDay()%6) n--; } return d; }
 function entregaEstimada(items,ent){ const hoy=new Date(); let a0=hoy,a1=hoy;
-  items.filter(x=>x.sp).forEach(x=>{ const p=x.p||{}; let b0,b1;
-    if(p.llegaFecha&&new Date(p.llegaFecha)>hoy){ b0=new Date(p.llegaFecha); b1=masDias(b0,5); } else { const c=dropDate(p), base=c&&c>hoy?c:hoy; b0=masDias(base,14); b1=masDias(base,21); }
+  // entrega inmediata que aún no llega a Monterrey (con fecha de llegada): sale en cuanto llega
+  items.filter(x=>x.sp||(x.p&&x.p.llegaFecha&&new Date(x.p.llegaFecha)>hoy)).forEach(x=>{ const p=x.p||{}; let b0,b1;
+    if(p.llegaFecha&&new Date(p.llegaFecha)>hoy){ b0=new Date(String(p.llegaFecha).slice(0,10)+"T12:00:00"); b1=masDias(b0,x.sp?5:2); } else { const c=dropDate(p), base=c&&c>hoy?c:hoy; b0=masDias(base,14); b1=masDias(base,21); }
     if(b0>a0) a0=b0; if(b1>a1) a1=b1; });
   const [m0,m1]=DIAS_ENVIO[ent]||DIAS_ENVIO.nacional; return [masHabiles(a0,m0),masHabiles(a1,m1)]; }
 function textoEntrega([d0,d1]){ const hoy=new Date(), mismo=(a,b)=>a.toDateString()===b.toDateString(), man=masDias(hoy,1);

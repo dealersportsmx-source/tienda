@@ -146,9 +146,10 @@ const masDias = (d, n) => new Date(+d + n * DIA);
 function masHabiles(d, n) { d = new Date(d); while (n > 0) { d = new Date(+d + DIA); const w = d.getUTCDay(); if (w !== 0 && w !== 6) n--; } return d; }
 function entregaEstimada(its, ent) {
   const hoy = new Date(); let a0 = hoy, a1 = hoy;
-  for (const x of its.filter(x => x.sp)) {
-    let b0, b1; const lleg = x.llegaFecha ? new Date(x.llegaFecha) : null, cierre = x.dropFecha ? new Date(x.dropFecha.slice(0, 16) + 'Z') : null;
-    if (lleg && lleg > hoy) { b0 = lleg; b1 = masDias(lleg, 5); } else { const base = cierre && cierre > hoy ? cierre : hoy; b0 = masDias(base, 14); b1 = masDias(base, 21); }
+  for (const x of its.filter(x => x.sp || (x.llegaFecha && new Date(x.llegaFecha) > hoy))) { // entrega inmediata que aún no llega: su fecha de llegada
+    let b0, b1; const lleg = x.llegaFecha ? new Date(String(x.llegaFecha).slice(0, 10) + "T18:00:00Z") : null, cierre = x.dropFecha ? new Date(x.dropFecha.slice(0, 16) + 'Z') : null;
+    if (lleg && lleg > hoy) { b0 = lleg; b1 = masDias(lleg, x.sp ? 5 : 2); }
+ else { const base = cierre && cierre > hoy ? cierre : hoy; b0 = masDias(base, 14); b1 = masDias(base, 21); }
     if (b0 > a0) a0 = b0; if (b1 > a1) a1 = b1;
   }
   const [m0, m1] = DIAS_ENVIO[ent] || DIAS_ENVIO.n; return [masHabiles(a0, m0).toISOString(), masHabiles(a1, m1).toISOString()];
