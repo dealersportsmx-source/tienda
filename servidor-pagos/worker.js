@@ -142,8 +142,8 @@ function prendas(p, d) {
 // entrega inmediata que todavía no llega a Monterrey (fecha de llegada futura): en los correos se dice "En camino", nunca "entrega inmediata"
 const enCamino = x => !!(x && !x.sp && x.llegaFecha && new Date(String(x.llegaFecha).slice(0, 10) + 'T23:59:00-06:00') > new Date());
 const fechaLarga = s => new Date(String(s).slice(0, 10) + 'T18:00:00Z').toLocaleDateString('es-MX', { timeZone: 'America/Monterrey', day: 'numeric', month: 'long' });
-const caminoTxt = x => 'En camino · llega aprox. el ' + fechaLarga(x.llegaFecha);
-// entrega estimada (igual que la tienda): entrega inmediata sale hoy; sobre pedido llega a Monterrey de 2 a 3 semanas
+const caminoTxt = x => 'En camino'; // solo "En camino", sin fecha (regla del dueño)
+// entrega estimada (igual que la tienda): entrega inmediata sale hoy; sobre pedido llega a Monterrey de 12 a 15 días naturales (regla del dueño, 22-dic-2026)
 // después del cierre de la preventa (o en su fecha de llegada); más los días hábiles de la paquetería. Se fija al primer pago.
 const DIAS_ENVIO = { m: [0, 1], n: [3, 7], x: [1, 3] };
 const masDias = (d, n) => new Date(+d + n * DIA);
@@ -153,7 +153,7 @@ function entregaEstimada(its, ent) {
   for (const x of its.filter(x => x.sp || (x.llegaFecha && new Date(x.llegaFecha) > hoy))) { // entrega inmediata que aún no llega: su fecha de llegada
     let b0, b1; const lleg = x.llegaFecha ? new Date(String(x.llegaFecha).slice(0, 10) + "T18:00:00Z") : null, cierre = x.dropFecha ? new Date(x.dropFecha.slice(0, 16) + 'Z') : null;
     if (lleg && lleg > hoy) { b0 = lleg; b1 = masDias(lleg, x.sp ? 5 : 2); }
- else { const base = cierre && cierre > hoy ? cierre : hoy; b0 = masDias(base, 14); b1 = masDias(base, 21); }
+ else { const base = cierre && cierre > hoy ? cierre : hoy; b0 = masDias(base, 12); b1 = masDias(base, 15); }
     if (b0 > a0) a0 = b0; if (b1 > a1) a1 = b1;
   }
   const [m0, m1] = DIAS_ENVIO[ent] || DIAS_ENVIO.n; return [masHabiles(a0, m0).toISOString(), masHabiles(a1, m1).toISOString()];
@@ -256,9 +256,9 @@ function correoDe(tipo, ped, extra, its) {
       asunto: 'Confirmación de tu pedido ' + f, titulo: 'Gracias por tu compra', boton: ver,
       extra: ped.entrega ? '<div style="background:#f6f5f2;border-radius:10px;padding:14px 16px;font-size:14px">Entrega estimada<br><b style="font-size:16px">' + h(textoEntrega(ped.entrega)) + '</b>' +
         (leerHash(ped.hash).items.length && falta > 0 ? '<br><span style="color:#777;font-size:12px">La fecha de los productos sobre pedido depende de la marca.</span>' : '') +
-        (llega ? '<br><span style="color:#777;font-size:12px">' + (cam.length > 1 ? 'Algunos productos vienen' : (its.length > 1 ? 'Uno de tus productos viene' : 'Tu producto viene')) + ' en camino a Monterrey; llega aprox. el ' + h(fechaLarga(llega)) + ' y se envía en cuanto llegue.</span>' : '') + '</div>' : '',
+        (llega ? '<br><span style="color:#777;font-size:12px">' + (cam.length > 1 ? 'Algunos productos vienen' : (its.length > 1 ? 'Uno de tus productos viene' : 'Tu producto viene')) + ' en camino; entrega estimada aprox. el ' + h(fechaLarga(llega)) + ', se envía en cuanto llegue a Monterrey.</span>' : '') + '</div>' : '',
       intro: falta > 0 ? 'Recibimos tu anticipo de <b>' + money(ult ? ult.neto : pagado) + '</b>. Te avisaremos por este medio cuando tu pedido vaya en camino y cuando llegue, para liquidar el saldo de <b>' + money(falta) + '</b>.'
-        : 'Recibimos tu pago de <b>' + money(ult ? ult.neto : pagado) + '</b>.' + (llega ? ' Tu pedido viene en camino a Monterrey y llega aprox. el <b>' + h(fechaLarga(llega)) + '</b>; te enviaremos tu número de guía en cuanto salga.' : ' Te enviaremos tu número de guía en cuanto tu pedido salga.'),
+        : 'Recibimos tu pago de <b>' + money(ult ? ult.neto : pagado) + '</b>.' + (llega ? ' Tu pedido viene en camino; entrega estimada aprox. el <b>' + h(fechaLarga(llega)) + '</b>. Te avisaremos en cuanto salga.' : ' Te enviaremos tu número de guía en cuanto tu pedido salga.'),
     };
     case 'resto': return {
       asunto: 'Pago recibido · pedido ' + f, titulo: 'Pago recibido', boton: ver,

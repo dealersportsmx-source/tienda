@@ -568,7 +568,7 @@ footer .c{text-align:center;color:var(--muted);font-size:12px}
     <ol class="pasos">
       <li><b>Arma tu pedido</b><span>Escoge tu prenda, color y talla en la página o mándanos mensaje por DM o WhatsApp. Te confirmamos disponibilidad antes de pagar.</span></li>
       <li><b>Aparta con el <span data-t="anticipo">30</span> %</b><span>Pagas el <span data-t="anticipo">30</span> % del precio de tus prendas. El envío va aparte.</span></li>
-      <li><b>Tiempos de llegada</b><span>Sobre pedido: aprox. 15 días. Preventa: según la fecha de la colección. Entrega inmediata: lista para enviar. Te avisamos cuando tu pedido llega a Monterrey.</span></li>
+      <li><b>Tiempos de entrega</b><span>Sobre pedido: entrega estimada de 12 a 15 días. Preventa: según la fecha de la colección. Entrega inmediata: lista para enviar. Te avisamos cuando tu pedido llega a Monterrey.</span></li>
       <li><b>Liquidas y te la enviamos</b><span>Pagas el resto de tus prendas más el envío, y te la mandamos.</span></li>
     </ol>
     <h3>Preventas</h3>
@@ -669,7 +669,7 @@ const TIENDA={
   anticipo:30, red:50, gratisMas:3000, // envío gratis en compras MAYORES a esto
   // plazos que salen en Términos y condiciones
   plazoLiquidar:'30 días naturales',
-  llega:'15 días',
+  llega:'12 a 15 días',
   beneficiario:'', // tu nombre como aparece en tu cuenta (si queda vacío no se muestra)
   cuentas:[
     {banco:'BBVA',clabe:'012580015327177407',tarjeta:'4815 1630 4201 6728'}
@@ -832,7 +832,7 @@ function esNuevo(p){ return p.estado==='disponible'&&p.creado&&(Date.now()-p.cre
 // Entrega inmediata que todavía no llega a Monterrey (tiene fecha de llegada futura): se anuncia "En camino", nunca "Entrega inmediata"
 function llegaDe(p){ const f=(p&&(p.llegaFecha||(p.base&&p.base.llegaFecha)))||''; return f&&new Date(String(f).slice(0,10)+'T23:59:00')>new Date()?f:''; }
 function enCamino(p){ return !!(p&&p.estado==='disponible'&&llegaDe(p)); }
-function txtCamino(p){ const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(llegaDe(p)); return 'En camino'+(m?' · llega '+(+m[3])+' '+['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'][+m[2]-1]:''); }
+function txtCamino(p){ return 'En camino'; } // solo "En camino", sin fecha (regla del dueño); la fecha aproximada va en la nota de la prenda
 function etiqueta(p){
   if(p.estado==='early') return ['drop','Preventa'];
   if(enCamino(p)) return ['ped',txtCamino(p)];
@@ -1432,7 +1432,7 @@ function pintarProducto(){
   $('#pvBrand').textContent=[p.marca,catDe(p)].filter(Boolean).join(' · ');
   $('#pvName').textContent=p.nombre;
   $('#pvPrice').innerHTML=(of?'<span class="rd">'+money(p.precio)+' MXN</span><s>'+money(base)+'</s><small style="display:block;font-size:13px">Ahorras '+money(base-p.precio)+'</small>':money(p.precio)+' MXN')+
-    (sobrePedido(p)?'<span class="apt-box"><b>Apártala con '+money(anticipoDe(p.precio))+'</b><small>Aparta hoy · restan '+money(p.precio-anticipoDe(p.precio))+' · llega en '+esc(TIENDA.llega)+'</small></span>':'');
+    (sobrePedido(p)?'<span class="apt-box"><b>Apártala con '+money(anticipoDe(p.precio))+'</b><small>Aparta hoy · restan '+money(p.precio-anticipoDe(p.precio))+' · Entrega estimada de '+esc(TIENDA.llega)+'</small></span>':'');
   // mismas 3 etiquetas que la tarjeta: Preventa / Sobre pedido / Entrega inmediata
   const est=enCamino(p)?['cam',txtCamino(p)]:{early:['drop','Preventa'],preventa:['pre','Sobre pedido'],camino:['cam','Sobre pedido'],disponible:['disp','Entrega inmediata']}[p.estado];
   $('#pvEstado').hidden=!est; if(est){ $('#pvEstado').className='estado '+est[0]; $('#pvEstado').textContent=est[1]; }
@@ -1442,7 +1442,7 @@ function pintarProducto(){
   const nota=p.estado==='early'?(d?(d>new Date()?'Preventa abierta: cierra el '+DIAS[d.getDay()]+' '+d.getDate()+' de '+MESES[d.getMonth()]+'. Apártala antes del cierre.':'La preventa ya cerró. Escríbenos y vemos si aún la conseguimos.'):'Preventa abierta. Apártala antes del cierre.')
     :p.estado==='preventa'?'Se aparta con anticipo. Te avisamos cuando llegue.'
     :p.estado==='camino'?('Ya viene en camino'+(p.llegaFecha?', llega aprox. el '+fecha(p.llegaFecha):'')+'. Apártala desde ahora.')
-    :p.estado==='disponible'&&p.llegaFecha&&new Date(p.llegaFecha)>new Date()?'Llega a Monterrey aprox. el '+fecha(p.llegaFecha)+'; se envía en cuanto llegue.':'';
+    :p.estado==='disponible'&&p.llegaFecha&&new Date(p.llegaFecha)>new Date()?'Entrega estimada aprox. el '+fecha(p.llegaFecha)+'; se envía en cuanto llegue a Monterrey.':'';
 
   const notaF=[nota,enRebaja(p)&&esGym(p)?AVISO_REB+'.':''].filter(Boolean).join(' '); $('#pvNote').hidden=!notaF; $('#pvNote').textContent=notaF;
   const cs=(p.colores||[]).filter(x=>x.nombre);
@@ -1550,7 +1550,7 @@ function envioNuevo(t){ const gratis=t.sub>(+TIENDA.gratisMas||Infinity), s=v=>'
         '<span style="margin-left:auto;font-weight:800;white-space:nowrap;font-size:14px">'+(gratis?(paga?money(paga)+s(c):'Gratis'+s(c)):money(c))+'</span></label>'; }).join('')+
     '<p class="note" style="margin:0 0 10px">Zonas extendidas o paquetes muy grandes se cotizan aparte.</p>'+
     '<p class="note" style="margin:0 0 10px;color:var(--ink)"><b>Entrega estimada:</b> '+textoEntrega(entregaEstimada(bolsa.map(x=>({p:PT.find(y=>y.id===x.id)||prenda(x.id),sp:x.sobrePedido})),entrega))+'.'+(bolsa.some(x=>x.sobrePedido)?' La fecha de los productos sobre pedido depende de la marca.':'')+'</p>'+formEnvio(); }
-// entrega estimada (como las tiendas grandes): entrega inmediata sale hoy; sobre pedido llega a Monterrey de 2 a 3 semanas
+// entrega estimada (como las tiendas grandes): entrega inmediata sale hoy; sobre pedido llega a Monterrey de 12 a 15 días naturales (regla del dueño, 22-dic-2026)
 // después del cierre de la preventa (o en su fecha de llegada); luego se suman los días hábiles de la paquetería
 const DIAS_ENVIO={mty:[0,1],nacional:[3,7],express:[1,3]};
 const masDias=(d,n)=>{ d=new Date(d); d.setDate(d.getDate()+n); return d; };
@@ -1558,7 +1558,7 @@ function masHabiles(d,n){ d=new Date(d); while(n>0){ d.setDate(d.getDate()+1); i
 function entregaEstimada(items,ent){ const hoy=new Date(); let a0=hoy,a1=hoy;
   // entrega inmediata que aún no llega a Monterrey (con fecha de llegada): sale en cuanto llega
   items.filter(x=>x.sp||(x.p&&x.p.llegaFecha&&new Date(x.p.llegaFecha)>hoy)).forEach(x=>{ const p=x.p||{}; let b0,b1;
-    if(p.llegaFecha&&new Date(p.llegaFecha)>hoy){ b0=new Date(String(p.llegaFecha).slice(0,10)+"T12:00:00"); b1=masDias(b0,x.sp?5:2); } else { const c=dropDate(p), base=c&&c>hoy?c:hoy; b0=masDias(base,14); b1=masDias(base,21); }
+    if(p.llegaFecha&&new Date(p.llegaFecha)>hoy){ b0=new Date(String(p.llegaFecha).slice(0,10)+"T12:00:00"); b1=masDias(b0,x.sp?5:2); } else { const c=dropDate(p), base=c&&c>hoy?c:hoy; b0=masDias(base,12); b1=masDias(base,15); }
     if(b0>a0) a0=b0; if(b1>a1) a1=b1; });
   const [m0,m1]=DIAS_ENVIO[ent]||DIAS_ENVIO.nacional; return [masHabiles(a0,m0),masHabiles(a1,m1)]; }
 function textoEntrega([d0,d1]){ const hoy=new Date(), mismo=(a,b)=>a.toDateString()===b.toDateString(), man=masDias(hoy,1);
@@ -1704,7 +1704,7 @@ function msgLink(){ const t=totales();
     '\n\nTotal: '+money(t.tot)+(t.env?' (con envío)':' (envío gratis)')+
     '\n*Se aparta con: '+money(t.hoy)+'*'+
     // vigencia (solo con prendas sobre pedido): 1 mes desde hoy para liquidar; si no, la prenda se pone a la venta
-    (bolsa.some(x=>x.sobrePedido)?'\n\nTienes *1 mes* para liquidar, hasta el *'+fechaLimite().toLocaleDateString('es-MX',{day:'numeric',month:'long'})+'*. Por lo regular tu pedido llega a Monterrey en unas 2 semanas y te avisamos por aquí. Si no se liquida en ese plazo, el pedido vence y la prenda se pone a la venta.':'')+
+    (bolsa.some(x=>x.sobrePedido)?'\n\nTienes *1 mes* para liquidar, hasta el *'+fechaLimite().toLocaleDateString('es-MX',{day:'numeric',month:'long'})+'*. La entrega estimada es de 12 a 15 días y te avisamos por aquí cuando llegue. Si no se liquida en ese plazo, el pedido vence y la prenda se pone a la venta.':'')+
     (tarjetaOn()&&dirLlena()?'\n\n*Enviar a:* '+[($('#bNombre')||{}).value||nombre,dir.tel].filter(Boolean).join(' · ')+'\n'+dirTexto(dir):'')+
     '\n\nVer pedido con fotos:\n'+linkPedido(); }
 function copiar(t){ if(!(navigator.clipboard&&navigator.clipboard.writeText)){ copiarViejo(t); return; }
