@@ -829,8 +829,13 @@ function tallasConStock(p){ const s=new Set(); (p.colores||[]).forEach(c=>Object
 function foto1(p){ for(const c of p.colores||[]) if(c.fotos&&c.fotos[0]) return c.fotos[0]; return ''; }
 function esNuevo(p){ return p.estado==='disponible'&&p.creado&&(Date.now()-p.creado<14*864e5); }
 // solo 3 etiquetas: Preventa (con fecha de cierre), Sobre pedido y Entrega inmediata
+// Entrega inmediata que todavía no llega a Monterrey (tiene fecha de llegada futura): se anuncia "En camino", nunca "Entrega inmediata"
+function llegaDe(p){ const f=(p&&(p.llegaFecha||(p.base&&p.base.llegaFecha)))||''; return f&&new Date(String(f).slice(0,10)+'T23:59:00')>new Date()?f:''; }
+function enCamino(p){ return !!(p&&p.estado==='disponible'&&llegaDe(p)); }
+function txtCamino(p){ const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(llegaDe(p)); return 'En camino'+(m?' · llega '+(+m[3])+' '+['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'][+m[2]-1]:''); }
 function etiqueta(p){
   if(p.estado==='early') return ['drop','Preventa'];
+  if(enCamino(p)) return ['ped',txtCamino(p)];
   if(p.estado==='disponible') return ['ya','Entrega inmediata'];
   return ['ped','Sobre pedido'];
 }
@@ -1429,7 +1434,7 @@ function pintarProducto(){
   $('#pvPrice').innerHTML=(of?'<span class="rd">'+money(p.precio)+' MXN</span><s>'+money(base)+'</s><small style="display:block;font-size:13px">Ahorras '+money(base-p.precio)+'</small>':money(p.precio)+' MXN')+
     (sobrePedido(p)?'<span class="apt-box"><b>Apártala con '+money(anticipoDe(p.precio))+'</b><small>Aparta hoy · restan '+money(p.precio-anticipoDe(p.precio))+' · llega en '+esc(TIENDA.llega)+'</small></span>':'');
   // mismas 3 etiquetas que la tarjeta: Preventa / Sobre pedido / Entrega inmediata
-  const est={early:['drop','Preventa'],preventa:['pre','Sobre pedido'],camino:['cam','Sobre pedido'],disponible:['disp','Entrega inmediata']}[p.estado];
+  const est=enCamino(p)?['cam',txtCamino(p)]:{early:['drop','Preventa'],preventa:['pre','Sobre pedido'],camino:['cam','Sobre pedido'],disponible:['disp','Entrega inmediata']}[p.estado];
   $('#pvEstado').hidden=!est; if(est){ $('#pvEstado').className='estado '+est[0]; $('#pvEstado').textContent=est[1]; }
   $('#pvMv').hidden=!p.masVendido;
   $('#pvReb').hidden=!enRebaja(p); // dos estados (ej. Sobre pedido y Rebaja): las dos etiquetas, cada una con su color
@@ -1462,7 +1467,7 @@ $('#btnAdd').addEventListener('click',()=>{
   if(p.estado==='disponible'&&!tallasConStock(p).size){ window.open(wa('Hola, ¿me avisas cuando tengas de nuevo '+p.nombre+(p.marca?' de '+p.marca:'')+'?'),'_blank'); return; }
   const ts=tallasDe(p,c);
   if(ts.length&&!curTalla){ $('#pvErr').hidden=false; $('#pvSizes').scrollIntoView({behavior:'smooth',block:'center'}); return; }
-  bolsa.push({id:p.base?p.base.id:p.id,nombre:p.nombre,marca:p.marca||'',color:c.nombre||'',talla:curTalla,precio:p.precio,foto:(c.fotos&&c.fotos[0])||foto1(p),estado:p.estadoTxt||{early:'Sobre pedido',preventa:'Sobre pedido',camino:'En camino'}[p.estado]||'',sobrePedido:sobrePedido(p)});
+  bolsa.push({id:p.base?p.base.id:p.id,nombre:p.nombre,marca:p.marca||'',color:c.nombre||'',talla:curTalla,precio:p.precio,foto:(c.fotos&&c.fotos[0])||foto1(p),estado:p.estadoTxt||{early:'Sobre pedido',preventa:'Sobre pedido',camino:'En camino'}[p.estado]||(enCamino(p)?txtCamino(p):''),sobrePedido:sobrePedido(p)});
   guardarBolsa(); curTalla=''; pintarProducto();
   avisoAgregado(bolsa[bolsa.length-1]); // te quedas en la prenda; el número de la bolsa ya cambió
 });
@@ -1811,7 +1816,7 @@ async function imagenPedido(){
     if(im){ const s=Math.max(160/im.width,200/im.height); d.drawImage(im,M+(160-im.width*s)/2,y+(200-im.height*s)/2,im.width*s,im.height*s); } d.restore();
     T(x.nombre.length>26?x.nombre.slice(0,25)+'…':x.nombre,M+190,y+20,'800 36px '+F,'#ffffff');
     T([x.marca,x.color].filter(Boolean).join(' · '),M+190,y+72,'500 28px '+F,'#9a9aa0');
-    T([x.talla?'Talla '+x.talla:'',x.sobrePedido?'Sobre pedido':'Entrega inmediata'].filter(Boolean).join(' · '),M+190,y+112,'500 28px '+F,'#9a9aa0');
+    T([x.talla?'Talla '+x.talla:'',x.sobrePedido?'Sobre pedido':(/^En camino/.test(x.estado||'')?x.estado:'Entrega inmediata')].filter(Boolean).join(' · '),M+190,y+112,'500 28px '+F,'#9a9aa0');
     T(money(x.precio),W-M,y+20,'800 36px '+F,'#ffffff','right');
     y+=ROW; });
   d.fillStyle='#2a2a2e'; d.fillRect(M,y-14,W-2*M,2); y+=20;
