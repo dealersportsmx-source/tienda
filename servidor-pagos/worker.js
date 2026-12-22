@@ -328,6 +328,7 @@ async function revisarTodo(env) {
   return { revisados: n };
 }
 async function avisosPendientes(env, p) {
+  if (p.cancelado) return; // cancelado, devuelto o prueba: ya no se avisa nada
   const av = p.avisos = p.avisos || {}, ahora = Date.now(); let cambio = false;
   // pago sin terminar: abrió Mercado Pago hace más de 1 hora, no ha pagado nada y no se te ha avisado
   const abierto = (p.cobros || []).filter(c => c.estado !== 'processed' && ahora - Date.parse(c.creado) > 60 * 60000).pop();
@@ -350,7 +351,7 @@ async function avisosPendientes(env, p) {
 }
 const resumen = p => ({
   folio: p.folio, hash: p.hash, creado: p.creado, borrador: !!p.borrador, ent: p.ent, sub: p.sub, envio: p.env, total: p.total, pagado: pagadoDe(p), falta: faltaDe(p), pagos: pagosDe(p),
-  etapa: p.etapa || '', historial: p.historial || [], entrega: p.entrega || null, entregaTxt: textoEntrega(p.entrega), guia: p.guia || '', paq: p.paq || '', rastreo: rastreo(p.paq, p.guia), correos: p.correos || [],
+  cancelado: p.cancelado || null, etapa: p.etapa || '', historial: p.historial || [], entrega: p.entrega || null, entregaTxt: textoEntrega(p.entrega), guia: p.guia || '', paq: p.paq || '', rastreo: rastreo(p.paq, p.guia), correos: p.correos || [],
   intentos: (p.cobros || []).filter(c => c.estado !== 'processed').map(c => ({ tipo: c.tipo, cobro: c.cobro, creado: c.creado, estado: c.estado || 'sin pagar', detalle: c.detalle || '' })),
 });
 const esDueno = (req, env) => !!env.PANEL_CLAVE && (req.headers.get('X-Clave') || '') === env.PANEL_CLAVE;
@@ -405,6 +406,15 @@ export default {
         if (b.avisar !== false && b.etapa !== 'pagado') correo = await correoCliente(env, ped, b.etapa);
         await guardarPedido(env, ped);
         return json({ ok: true, correo, pedido: resumen(ped) }, 200, origen);
+      }
+      // cancelar un pedido (prueba, cancelado o devuelto): deja de contar en tus totales y ya no manda avisos; motivo vacío = reactivar
+      if (url.pathname === '/pedidos/cancelar' && req.method === 'POST') {
+        const b = await req.json(), ped = await leerPedido(env, b.folio);
+        if (!ped) return json({ error: 'No encontré ese pedido' }, 404, origen);
+        if (b.motivo && !['prueba', 'cancelado', 'devuelto'].includes(b.motivo)) return json({ error: 'Motivo no válido' }, 400, origen);
+        if (b.motivo) ped.cancelado = { motivo: b.motivo, fecha: new Date().toISOString() }; else delete ped.cancelado;
+        await guardarPedido(env, ped);
+        return json({ ok: true, pedido: resumen(ped) }, 200, origen);
       }
       // conectar tu Telegram: le escribes cualquier cosa a tu bot y aquí se guarda tu chat
       if (url.pathname === '/telegram' && req.method === 'POST') {
