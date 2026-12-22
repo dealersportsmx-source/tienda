@@ -139,6 +139,10 @@ function prendas(p, d) {
     return { ...x, nombre: pr ? (pr.codigo ? pr.codigo + ' · ' : '') + pr.nombre : 'Prenda', marca: (pr && pr.marca) || '', foto, sp: pr ? pr.estado !== 'disponible' : false, llegaFecha: (pr && pr.llegaFecha) || '', dropFecha: (pr && pr.dropFecha) || '' };
   });
 }
+// entrega inmediata que todavía no llega a Monterrey (fecha de llegada futura): en los correos se dice "En camino", nunca "entrega inmediata"
+const enCamino = x => !!(x && !x.sp && x.llegaFecha && new Date(String(x.llegaFecha).slice(0, 10) + 'T23:59:00-06:00') > new Date());
+const fechaLarga = s => new Date(String(s).slice(0, 10) + 'T18:00:00Z').toLocaleDateString('es-MX', { timeZone: 'America/Monterrey', day: 'numeric', month: 'long' });
+const caminoTxt = x => 'En camino · llega aprox. el ' + fechaLarga(x.llegaFecha);
 // entrega estimada (igual que la tienda): entrega inmediata sale hoy; sobre pedido llega a Monterrey de 2 a 3 semanas
 // después del cierre de la preventa (o en su fecha de llegada); más los días hábiles de la paquetería. Se fija al primer pago.
 const DIAS_ENVIO = { m: [0, 1], n: [3, 7], x: [1, 3] };
@@ -232,7 +236,7 @@ function correoHTML(o) {
     '<tr><td style="padding:22px 28px 0"><p style="margin:0 0 8px;font-size:12px;font-weight:800;letter-spacing:.08em;color:#777">PRODUCTOS</p>' +
     its.map(x => '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #eee"><tr>' +
       '<td width="68" style="padding:10px 12px 10px 0">' + (x.foto ? '<img src="' + h(x.foto) + '" width="56" height="70" alt="" style="display:block;width:56px;height:70px;object-fit:cover;border-radius:8px">' : '') + '</td>' +
-      '<td style="padding:10px 0;font-size:14px"><b>' + h(x.nombre) + '</b><br><span style="color:#777;font-size:13px">' + h([x.marca, x.color, x.talla ? 'Talla ' + x.talla : ''].filter(Boolean).join(' · ')) + '</span></td>' +
+      '<td style="padding:10px 0;font-size:14px"><b>' + h(x.nombre) + '</b><br><span style="color:#777;font-size:13px">' + h([x.marca, x.color, x.talla ? 'Talla ' + x.talla : ''].filter(Boolean).join(' · ')) + '</span>' + (enCamino(x) ? '<br><span style="font-size:12px;font-weight:700;color:#111">' + h(caminoTxt(x)) + '</span>' : '') + '</td>' +
       '<td align="right" style="padding:10px 0;font-size:14px;font-weight:700;white-space:nowrap">' + money(x.precio) + '</td></tr></table>').join('') +
     '</td></tr><tr><td style="padding:10px 28px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #eee;font-size:14px">' +
     fila('Productos', money(ped.sub)) + fila('Envío', ped.env ? money(ped.env) : 'Gratis') + fila('Total', money(ped.total), true) +
@@ -243,16 +247,18 @@ function correoHTML(o) {
     '</table><p style="font-size:11px;color:#999;margin:14px 0 0">DEALER SPORTS MX · Monterrey, N.L.</p></td></tr></table></body></html>';
 }
 // texto de cada correo al cliente
-function correoDe(tipo, ped, extra) {
+function correoDe(tipo, ped, extra, its) {
   const falta = faltaDe(ped), pagado = pagadoDe(ped), f = ped.folio, ult = extra && extra.cobro;
+  const cam = (its || []).filter(enCamino), llega = cam.length ? cam.map(x => x.llegaFecha).sort().pop() : '';
   const pagar = ['Pagar ' + money(falta), linkPedido(ped)], ver = ['Ver mi pedido', linkPedido(ped)];
   switch (tipo) {
     case 'pago': return {
       asunto: 'Confirmación de tu pedido ' + f, titulo: 'Gracias por tu compra', boton: ver,
       extra: ped.entrega ? '<div style="background:#f6f5f2;border-radius:10px;padding:14px 16px;font-size:14px">Entrega estimada<br><b style="font-size:16px">' + h(textoEntrega(ped.entrega)) + '</b>' +
-        (leerHash(ped.hash).items.length && falta > 0 ? '<br><span style="color:#777;font-size:12px">La fecha de los productos sobre pedido depende de la marca.</span>' : '') + '</div>' : '',
+        (leerHash(ped.hash).items.length && falta > 0 ? '<br><span style="color:#777;font-size:12px">La fecha de los productos sobre pedido depende de la marca.</span>' : '') +
+        (llega ? '<br><span style="color:#777;font-size:12px">' + (cam.length > 1 ? 'Algunos productos vienen' : (its.length > 1 ? 'Uno de tus productos viene' : 'Tu producto viene')) + ' en camino a Monterrey; llega aprox. el ' + h(fechaLarga(llega)) + ' y se envía en cuanto llegue.</span>' : '') + '</div>' : '',
       intro: falta > 0 ? 'Recibimos tu anticipo de <b>' + money(ult ? ult.neto : pagado) + '</b>. Te avisaremos por este medio cuando tu pedido vaya en camino y cuando llegue, para liquidar el saldo de <b>' + money(falta) + '</b>.'
-        : 'Recibimos tu pago de <b>' + money(ult ? ult.neto : pagado) + '</b>. Te enviaremos tu número de guía en cuanto tu pedido salga.',
+        : 'Recibimos tu pago de <b>' + money(ult ? ult.neto : pagado) + '</b>.' + (llega ? ' Tu pedido viene en camino a Monterrey y llega aprox. el <b>' + h(fechaLarga(llega)) + '</b>; te enviaremos tu número de guía en cuanto salga.' : ' Te enviaremos tu número de guía en cuanto tu pedido salga.'),
     };
     case 'resto': return {
       asunto: 'Pago recibido · pedido ' + f, titulo: 'Pago recibido', boton: ver,
@@ -281,8 +287,7 @@ function correoDe(tipo, ped, extra) {
   return null;
 }
 async function correoCliente(env, ped, tipo, extra) {
-  const cli = cliente(ped.hash), c = correoDe(tipo, ped, extra); if (!c) return { ok: false };
-  const its = prendas(ped, await datosCache().catch(() => null));
+  const cli = cliente(ped.hash), its = prendas(ped, await datosCache().catch(() => null)), c = correoDe(tipo, ped, extra, its); if (!c) return { ok: false };
   const res = await enviarCorreo(env, cli.mail, c.asunto, correoHTML({ ...c, ped, its, cli }));
   anotarCorreo(ped, tipo, res); return res;
 }
@@ -291,7 +296,7 @@ function resumenTG(ped, its) {
   const cli = cliente(ped.hash), falta = faltaDe(ped);
   return '<b>Cliente:</b> ' + h(cli.nombre || 'Sin nombre') + (cli.tel10 ? ' · <a href="https://wa.me/52' + cli.tel10 + '">' + h(cli.tel) + '</a>' : '') + (cli.mail ? '\n<b>Correo:</b> ' + h(cli.mail) : '') + '\n<b>Promociones:</b> ' + (cli.promo === '1' ? 'Sí acepta' : 'No') +
     (ped.entrega ? '\n<b>Entrega estimada:</b> ' + h(textoEntrega(ped.entrega)) : '') +
-    '\n\n<b>Productos:</b>\n' + its.map(x => '• ' + h([x.nombre, x.color, x.talla ? 'Talla ' + x.talla : ''].filter(Boolean).join(' · ')) + ' · ' + money(x.precio) + (x.sp ? ' <i>(sobre pedido)</i>' : ' <i>(entrega inmediata)</i>')).join('\n') +
+    '\n\n<b>Productos:</b>\n' + its.map(x => '• ' + h([x.nombre, x.color, x.talla ? 'Talla ' + x.talla : ''].filter(Boolean).join(' · ')) + ' · ' + money(x.precio) + (x.sp ? ' <i>(sobre pedido)</i>' : enCamino(x) ? ' <i>(' + h(caminoTxt(x)) + ')</i>' : ' <i>(entrega inmediata)</i>')).join('\n') +
     '\n\n<b>Envío:</b> ' + h(ENVIO_TXT[ped.ent] || ENVIO_TXT.m) + ' · ' + (ped.env ? money(ped.env) : 'Gratis') + (cli.calle ? '\n' + h(dirTexto(cli)) : '') +
     '\n\n<b>Total:</b> ' + money(ped.total) + ' · <b>Pagado:</b> ' + money(pagadoDe(ped)) + (falta ? ' · <b>Falta:</b> ' + money(falta) : ' · <b>Liquidado</b>') +
     '\n\n<a href="' + h(linkPedido(ped)) + '">Ver pedido</a>' + (ped.borrador ? '  <i>(prueba)</i>' : '');
