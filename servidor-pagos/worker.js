@@ -255,9 +255,9 @@ function correoDe(tipo, ped, extra, its) {
   switch (tipo) {
     case 'pago': return {
       asunto: 'Confirmación de tu pedido ' + f, titulo: 'Gracias por tu compra', boton: ver,
-      extra: ped.entrega ? '<div style="background:#f6f5f2;border-radius:10px;padding:14px 16px;font-size:14px">' + (soloCamino ? 'Fecha de llegada a Monterrey' : 'Entrega estimada') + '<br><b style="font-size:16px">' + h(soloCamino ? 'aprox. el ' + fechaLarga(llega) : textoEntrega(ped.entrega)) + '</b>' +
+      extra: ped.entrega ? '<div style="background:#f6f5f2;border-radius:10px;padding:14px 16px;font-size:14px">' + (soloCamino ? 'Fecha de llegada a Monterrey' : 'Entrega estimada') + '<br><b style="font-size:16px">' + h(soloCamino ? 'aprox. ' + fechaLarga(llega) : textoEntrega(ped.entrega)) + '</b>' +
         (leerHash(ped.hash).items.length && falta > 0 ? '<br><span style="color:#777;font-size:12px">La fecha de los productos sobre pedido depende de la marca.</span>' : '') +
-        (llega ? '<br><span style="color:#777;font-size:12px">' + (cam.length > 1 ? 'Algunos productos vienen' : (its.length > 1 ? 'Uno de tus productos viene' : 'Tu producto viene')) + ' en camino a Monterrey. Se envía en cuanto llegue; el tiempo de la paquetería es aparte.</span>' : '') + '</div>' : '',
+        (llega ? '<br><span style="color:#777;font-size:12px">' + (cam.length > 1 ? 'Algunos productos vienen' : (its.length > 1 ? 'Uno de tus productos viene' : 'Tu producto viene')) + ' en camino. Tu pedido se envía en cuanto llegue. El tiempo de la paquetería es aparte.</span>' : '') + '</div>' : '',
       intro: falta > 0 ? 'Recibimos tu anticipo de <b>' + money(ult ? ult.neto : pagado) + '</b>. Te avisaremos por este medio cuando tu pedido vaya en camino y cuando llegue, para liquidar el saldo de <b>' + money(falta) + '</b>.'
         : 'Recibimos tu pago de <b>' + money(ult ? ult.neto : pagado) + '</b>.' + (llega ? ' Te avisaremos en cuanto tu pedido salga.' : ' Te enviaremos tu número de guía en cuanto tu pedido salga.'),
     };

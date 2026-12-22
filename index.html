@@ -1442,7 +1442,7 @@ function pintarProducto(){
   const nota=p.estado==='early'?(d?(d>new Date()?'Preventa abierta: cierra el '+DIAS[d.getDay()]+' '+d.getDate()+' de '+MESES[d.getMonth()]+'. Apártala antes del cierre.':'La preventa ya cerró. Escríbenos y vemos si aún la conseguimos.'):'Preventa abierta. Apártala antes del cierre.')
     :p.estado==='preventa'?'Se aparta con anticipo. Te avisamos cuando llegue.'
     :p.estado==='camino'?('Ya viene en camino'+(p.llegaFecha?', llega aprox. el '+fecha(p.llegaFecha):'')+'. Apártala desde ahora.')
-    :p.estado==='disponible'&&p.llegaFecha&&new Date(p.llegaFecha)>new Date()?'Viene en camino a Monterrey y tiene fecha de llegada aprox. el '+fecha(p.llegaFecha)+'. Se envía en cuanto llegue.':'';
+    :p.estado==='disponible'&&p.llegaFecha&&new Date(p.llegaFecha)>new Date()?'Fecha de llegada a Monterrey: aprox. '+fecha(p.llegaFecha)+'. Tu pedido se envía en cuanto llegue. El tiempo de la paquetería es aparte.':'';
 
   const notaF=[nota,enRebaja(p)&&esGym(p)?AVISO_REB+'.':''].filter(Boolean).join(' '); $('#pvNote').hidden=!notaF; $('#pvNote').textContent=notaF;
   const cs=(p.colores||[]).filter(x=>x.nombre);
