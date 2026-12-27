@@ -75,7 +75,9 @@ async function tallasDeLink(link, color) {
     if (!p) return null;
     const opts = (p.options || []).map(o => typeof o === 'string' ? o : o.name);
     const ci = opts.findIndex(n => /colou?r/i.test(n)), si = opts.findIndex(n => /size|talla/i.test(n));
-    if (si < 0) return null;
+    // talla única (gorras, mochilas, llaveros…): la única opción es el color, así que se revisa si ese color todavía se vende.
+    // Si trae otra opción que no conocemos, no se toca.
+    if (si < 0 && !opts.every(n => /colou?r|^title$/i.test(n || ''))) return null;
     let col = color;
     const vid = u.searchParams.get('variant');
     if (ci >= 0 && !(p.variants || []).some(v => igual(v['option' + (ci + 1)], col))) {
@@ -83,7 +85,7 @@ async function tallasDeLink(link, color) {
     }
     const m = new Map();
     (p.variants || []).filter(v => ci < 0 || !col || igual(v['option' + (ci + 1)], col))
-      .forEach(v => { const t = corta(v['option' + (si + 1)]); if (t) m.set(t, m.get(t) || !!v.available); });
+      .forEach(v => { const t = si < 0 ? 'Única' : corta(v['option' + (si + 1)]); if (t) m.set(t, m.get(t) || !!v.available); });
     return m.size ? [...m].map(([t, ok]) => ({ t, ok })) : null;
   } catch (e) { return null; }
 }
