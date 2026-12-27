@@ -10,7 +10,7 @@ export const handleDe = l => (/\/products\/([^/?#]+)/.exec(l || '') || [])[1] ||
 
 export function corta(t) {
   const x = String(t).toLowerCase().trim().replace(/[\s_]+/g, '-');
-  const m = { 'xx-small': 'XXS', 'x-small': 'XS', 'xsmall': 'XS', 'small': 'S', 'medium': 'M', 'large': 'L', 'x-large': 'XL', 'xlarge': 'XL',
+  const m = { 'xx-small': 'XXS', 'xxsmall': 'XXS', 'x-small': 'XS', 'xsmall': 'XS', 'small': 'S', 'medium': 'M', 'large': 'L', 'x-large': 'XL', 'xlarge': 'XL',
     'xx-large': '2XL', 'xxlarge': '2XL', 'xxl': '2XL', 'xxx-large': '3XL', 'xxxlarge': '3XL', 'xxxl': '3XL' };
   return m[x] || String(t).trim().toUpperCase();
 }
