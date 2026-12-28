@@ -292,7 +292,7 @@ img{display:block;max-width:100%}
 .mz.c .fl{right:8px;bottom:8px;width:26px;height:26px;font-size:14px}
 .mz small{display:block;font-size:12px;color:rgba(255,255,255,.78);margin-top:3px}
 .mz .fl{position:absolute;right:10px;bottom:10px;top:auto;transform:none;width:30px;height:30px;border-radius:50%;background:#fff;color:#0b0b0c;display:grid;place-items:center;font-size:16px;font-weight:800;line-height:1;text-align:center;filter:none;box-shadow:none}
-@media (min-width:900px){ .mosaico{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px} .mz.g{grid-column:span 2;aspect-ratio:16/10} .mz.acc{grid-column:span 2;aspect-ratio:auto} .mz.g b{font-size:26px} }
+@media (min-width:900px){ .mosaico{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px} .mz.g{grid-column:span 2;aspect-ratio:16/10} .mz.acc{grid-column:1/-1;aspect-ratio:32/9} .mz.g b{font-size:26px} }
 /* aviso de sección vacía (solo se ve en el borrador) */
 .vacio{margin:0 16px;padding:26px 14px;border:1px dashed var(--line);border-radius:12px;text-align:center;color:var(--muted);font-size:13px}
 .vacio.pronto{flex:1 0 100%;margin:0;box-sizing:border-box}
@@ -632,9 +632,11 @@ const TIENDA={
   // textos de la barra negra de arriba (se mueven solos); cambia o agrega los que quieras
   barra:['Preventas abiertas','100% originales','Envíos a todo México','Envío gratis en compras mayores a $3,000'],
   // marcas de la fila de logos, en este orden
-  marcas:['YoungLA','Gymshark','DFYNE','Darc Sport','Breathedivinity','Controlled Insanity','Civil Régime'],
+  marcas:['YoungLA','Gymshark','DFYNE','Darc Sport','Breathedivinity','Controlled Insanity'],
   // marcas que no se muestran (sus datos siguen en el Catálogo)
-  marcasOcultas:['AYBL'],
+  marcasOcultas:['AYBL','Civil Régime'],
+  // marcas que solo llevan algunas pestañas (las demás marcas llevan todas): pedido, disponible, rebaja, preventa, acc
+  pestanasMarca:{'Breathedivinity':['disponible','preventa']},
   // orden por marca: primero estos grupos, en este orden (por nombre o colección; lo nuevo entra solo a su grupo)
   gruposOrden:{youngla:[/immortal/i,/gold['’]?s\b/i],gymshark:[/vengeance|sam.?sulek/i]},
   // esas colecciones van arriba solo frente a lo que ya estaba; lo que subas desde esta fecha sale arriba de ellas, por fecha
@@ -643,7 +645,7 @@ const TIENDA={
   mosaicoPos:{'Breathedivinity':[50,4],'Darc Sport':[50,0],'DFYNE':[50,6]},
   // lista de MARCAS en el menú (siempre se ve, aunque no haya productos).
   // Para una colección dentro de una marca: ['Nombre','c:Marca|Colección']
-  menuMarcas:[['YoungLA','m:YoungLA'],['Gymshark','m:Gymshark'],['DFYNE','m:DFYNE'],['Darc Sport','m:Darc Sport'],['Breathedivinity','m:Breathedivinity'],['Controlled Insanity','m:Controlled Insanity'],['Civil Régime','m:Civil Régime']],
+  menuMarcas:[['YoungLA','m:YoungLA'],['Gymshark','m:Gymshark'],['DFYNE','m:DFYNE'],['Darc Sport','m:Darc Sport'],['Breathedivinity','m:Breathedivinity'],['Controlled Insanity','m:Controlled Insanity']],
   // botones de tipo de prenda en HOMBRE y MUJER (deben llamarse igual que la categoría en el Catálogo)
   // (en este orden salen en el menú y en la página de productos)
   chips:{
@@ -655,7 +657,7 @@ const TIENDA={
   // categorías viejas que cuentan dentro de un botón
   alias:{'Tops deportivos':['Sports bras','Tops']},
   // logos de la fila de marcas (carpeta marcas/)
-  logos:{'YoungLA':'youngla','Gymshark':'gymshark','Breathedivinity':'breathe-divinity','Darc Sport':'darc-sport','Civil Régime':'civil-regime','DFYNE':'dfyne','Controlled Insanity':'controlled-insanity','AYBL':'aybl'},
+  logos:{'YoungLA':'youngla','Gymshark':'gymshark','Breathedivinity':'breathe-divinity','Darc Sport':'darc-sport','DFYNE':'dfyne','Controlled Insanity':'controlled-insanity','AYBL':'aybl'},
   // banners del inicio (máximo 3). Para poner foto: img:'banners/archivo.jpg'. ir = a dónde lleva al tocarlo.
   // El 3 sale como "Rebajas" solo si hay rebaja activa; si no, usa "sinRebaja".
   banners:[
@@ -1146,13 +1148,15 @@ function tallasCardHTML(p){ const ts=p.tallasStock||[]; return ts.length?'<div c
 const POR_PAGINA=40; let limite=POR_PAGINA, firmaLista='';
 const vigiaMas='IntersectionObserver' in window?new IntersectionObserver(es=>{ if(es.some(e=>e.isIntersecting)){ vigiaMas.disconnect(); limite+=POR_PAGINA; render(); } },{rootMargin:'400px'}):null;
 function render(){
+  // marca con pestañas limitadas: si la elegida no la lleva, pasa a la suya
+  const soloP=vista==='favs'||vista==='rebajas'?null:pestanasDe(fMarca); if(soloP&&!soloP.includes(fEstado)){ fEstado=pestanaDeMarca(); fPre=''; }
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.linea===linea));
   // 1) marcas
   $('#lLogos').innerHTML=logosHTML(true);
   // 2) estado. Sin ninguno marcado se ve todo; tocar el marcado otra vez lo quita.
   $('#disp').hidden=vista==='favs'||vista==='rebajas';
   // pestañas (Rebajas y Accesorios también siguen en el menú)
-  $('#disp').innerHTML=[['pedido','Sobre pedido'],['disponible','Entrega inmediata'],['rebaja','Rebajas'],['preventa','Preventa'],['acc','Accesorios']]
+  $('#disp').innerHTML=[['pedido','Sobre pedido'],['disponible','Entrega inmediata'],['rebaja','Rebajas'],['preventa','Preventa'],['acc','Accesorios']].filter(o=>!soloP||soloP.includes(o[0]))
     .map(o=>chipHTML(o[0],o[1],fEstado===o[0],'data-disp')).join('');
   // el tipo de prenda se elige en "Filtrar y ordenar"; si cambias a una pestaña donde no existe, se quita
   if(cat&&!tiposDe().includes(cat)) cat='';
@@ -1195,8 +1199,8 @@ function renderHero(){
     sl[heroI].classList.remove('on'); ds[heroI].classList.remove('on'); heroI=(heroI+1)%sl.length; sl[heroI].classList.add('on'); ds[heroI].classList.add('on'); },5000);
 }
 $('#hero').addEventListener('click',e=>{ const b=e.target.closest('[data-pre]'); if(!b) return; e.stopPropagation(); ir('drops'); fPre=b.dataset.pre; render(); });
-$('#disp').addEventListener('click',e=>{ const b=e.target.closest('[data-disp]'); if(!b) return; fEstado=fEstado===b.dataset.disp?'':b.dataset.disp; fPre='';
-  if(fEstado==='disponible'){ fMarca=''; fCol=''; } // Entrega inmediata: siempre todas las marcas juntas (poco stock); los logos siguen filtrando
+$('#disp').addEventListener('click',e=>{ const b=e.target.closest('[data-disp]'); if(!b) return; const solo=pestanasDe(fMarca); fEstado=fEstado===b.dataset.disp&&!solo?'':b.dataset.disp; fPre='';
+  if(fEstado==='disponible'&&!solo){ fMarca=''; fCol=''; } // Entrega inmediata: siempre todas las marcas juntas (poco stock); los logos siguen filtrando
   render(); });
 // botón del mensaje "Por ahora no hay productos de…"
 $('#grid').addEventListener('click',e=>{ if(e.target.closest('[data-mas]')){ e.stopPropagation(); limite+=POR_PAGINA; render(); return; } const b=e.target.closest('[data-vm]'); if(!b) return; e.stopPropagation();
@@ -1204,7 +1208,9 @@ $('#grid').addEventListener('click',e=>{ if(e.target.closest('[data-mas]')){ e.s
 // logo de marca en la página de productos: filtra (si ya estaba elegida, la quita)
 // tocar una marca te lleva a su "Sobre pedido" (la pestaña se puede cambiar después)
 // al entrar a una marca: la pestaña que fijaste en el Catálogo; si no, la primera con productos (Sobre pedido → Preventa → Entrega inmediata)
-function pestanaDeMarca(){ const man=(TIENDA.pestanaMarca||{})[sinAcento(fMarca)]; if(man) return man; fPre=''; for(const e of ['pedido','preventa','disponible']){ fEstado=e; if(filtrar().length) return e; } return 'pedido'; }
+function pestanasDe(m){ const k=m&&Object.keys(TIENDA.pestanasMarca||{}).find(x=>sinAcento(x)===sinAcento(m)); return k?TIENDA.pestanasMarca[k]:null; }
+function pestanaDeMarca(){ const solo=pestanasDe(fMarca), man=(TIENDA.pestanaMarca||{})[sinAcento(fMarca)]; if(man&&(!solo||solo.includes(man))) return man; fPre='';
+  for(const e of ['pedido','preventa','disponible']){ if(solo&&!solo.includes(e)) continue; fEstado=e; if(filtrar().length) return e; } return solo?solo[0]:'pedido'; }
 $('#lLogos').addEventListener('click',e=>{ const b=e.target.closest('[data-lm]'); if(!b) return; const m=b.dataset.lm; fMarca=sinAcento(m)===sinAcento(fMarca)?'':m; fCol='';
   if(fMarca&&fEstado!=='rebaja'&&fEstado!=='acc'){ fEstado=pestanaDeMarca(); fPre=''; } render(); }); // en Rebajas y Accesorios se queda en la pestaña, filtrando por la marca
 $('#activos').addEventListener('click',e=>{ const b=e.target.closest('[data-quita]'); if(!b) return; const k=b.dataset.quita, todo=k==='todo';
@@ -1316,6 +1322,7 @@ $('#bn').addEventListener('scroll',()=>{ const c=$('#bn'), n=Math.round(c.scroll
 let vistaActual='inicio';
 function ir(g,desdeHistorial){
   if(!g) return;
+  if(/^[mc]:/.test(g)&&(TIENDA.marcasOcultas||[]).some(m=>sinAcento(m)===sinAcento(g.slice(2).split('|')[0]))) g='inicio'; // link viejo de una marca que ya no se maneja
   if(g==='terminos'){ abrir('ovTerm'); return; }
   if(g==='contacto'){ abrir('ovContacto'); return; }
   if(g==='rastrear'){ abrir('ovRastreo'); setTimeout(()=>{ const f=$('#rsFolio'); if(f&&!f.value) f.focus(); },50); return; }
