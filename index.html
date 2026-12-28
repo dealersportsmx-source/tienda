@@ -1377,10 +1377,21 @@ $('#rsForm').addEventListener('submit',async e=>{ e.preventDefault(); const b=e.
   b.disabled=false; b.textContent='Ver mi pedido'; });
 $('#brand').addEventListener('click',e=>{ e.preventDefault(); ir('inicio'); });
 $('#ovMenu').addEventListener('click',e=>{ const b=e.target.closest('[data-go]'); if(!b) return; cerrar('ovMenu'); ir(b.dataset.go); });
-$('#btnBuscar').addEventListener('click',()=>{ abrir('ovBuscar'); $('#q').value=''; buscar(); setTimeout(()=>$('#q').focus(),60); });
-function buscar(){ const q=$('#q').value.toLowerCase().trim(); const r=q?P.filter(p=>[p.nombre,p.marca,catDe(p),(p.colores||[]).map(c=>c.nombre).join(' ')].join(' ').toLowerCase().includes(q)):[];
-  $('#qRes').innerHTML=q?(r.length?'<div class="grid">'+r.map(cardHTML).join('')+'</div>':'<p class="empty">No encontramos “'+esc(q)+'”.</p>'):''; }
-$('#q').addEventListener('input',buscar);
+$('#btnBuscar').addEventListener('click',()=>{ abrir('ovBuscar'); $('#q').value=''; bqUlt=null; buscar(); setTimeout(()=>$('#q').focus(),60); });
+// buscador: espera a que dejes de escribir, empieza con 2 letras y dibuja de 20 en 20 (antes dibujaba cientos de prendas en cada letra y se trababa)
+let bqRes=[], bqN=0, bqUlt=null, bqT=null;
+const BQ_PAG=20, vigiaBq='IntersectionObserver' in window?new IntersectionObserver(es=>{ if(es.some(e=>e.isIntersecting)) masBusqueda(); },{root:$('#ovBuscar .pn-b'),rootMargin:'500px'}):null;
+const textoBq=p=>p._bq||(p._bq=[p.nombre,p.marca,catDe(p),(p.colores||[]).map(c=>c.nombre).join(' ')].join(' ').toLowerCase());
+function masBusqueda(){ const g=$('#qRes .grid'); if(!g) return; const m=$('#qMas'); if(m){ if(vigiaBq) vigiaBq.unobserve(m); m.remove(); }
+  g.insertAdjacentHTML('beforeend',bqRes.slice(bqN,bqN+BQ_PAG).map(cardHTML).join('')); bqN+=BQ_PAG;
+  if(bqN<bqRes.length){ $('#qRes').insertAdjacentHTML('beforeend','<div id="qMas" style="text-align:center;padding:14px 0"><button class="btn o" type="button">Ver más ('+(bqRes.length-bqN)+')</button></div>'); if(vigiaBq) vigiaBq.observe($('#qMas')); } }
+function buscar(){ clearTimeout(bqT); const q=$('#q').value.toLowerCase().trim(); if(q===bqUlt) return; bqUlt=q; bqN=0; if(vigiaBq) vigiaBq.disconnect();
+  bqRes=q.length>1?P.filter(p=>textoBq(p).includes(q)):[];
+  $('#qRes').innerHTML=q.length<2?'':bqRes.length?'<div class="grid"></div>':'<p class="empty">No encontramos “'+esc(q)+'”.</p>'; $('#ovBuscar .pn-b').scrollTop=0; if(bqRes.length) masBusqueda(); }
+$('#q').addEventListener('input',()=>{ clearTimeout(bqT); bqT=setTimeout(buscar,180); });
+$('#q').addEventListener('keydown',e=>{ if(e.key==='Enter'){ buscar(); e.target.blur(); } }); // "Buscar" del teclado: busca ya y baja el teclado
+$('#qRes').addEventListener('click',e=>{ if(e.target.closest('#qMas')) masBusqueda(); });
+
 $('#qRes').addEventListener('click',e=>{ const c=e.target.closest('.card'); if(c&&!e.target.closest('[data-fav]')&&!e.target.closest('[data-fl]')&&!e.target.closest('.sw:not(.mas)')){ cerrar('ovBuscar'); abrirProducto(c.dataset.id); } });
 function chips(el,opts,val,key){ el.innerHTML=opts.map(o=>'<button class="chip'+(val===o[0]?' on':'')+'" data-'+key+'="'+esc(o[0])+'">'+esc(o[1])+'</button>').join(''); }
 /* Filtrar y ordenar: solo Talla y Ordenar por precio (tipo, marca, estado y rebajas ya están en el menú, los logos y las pestañas).
