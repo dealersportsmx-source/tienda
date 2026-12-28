@@ -956,6 +956,8 @@ const nombreEnvio=ent=>ent==='mty'?'Monterrey':ent==='express'?'por DHL':tarjeta
 function tagsHTML(p){ const t=etiqueta(p); return '<span class="tags"><span class="tag t-'+t[0]+'">'+esc(t[1])+'</span>'+(p.masVendido?'<span class="tag t-mv">Más vendido</span>':'')+(enRebaja(p)?'<span class="tag t-reb">Rebaja</span>':'')+(p.desc?'<span class="tag t-desc">Rebaja</span>':'')+
     (ADMIN&&revisarTipo(p)?'<span class="tag t-rev">Revisar tipo</span>':'')+'</span>'; } // solo en modo administrador
 const AVISO_REB='Sujeto a confirmación de disponibilidad';
+// lo que ya es del negocio (Entrega inmediata o En camino) no depende de la marca: ahí no va el aviso
+const avisaReb=p=>enRebaja(p)&&esGym(p)&&!['disponible','camino'].includes(p.estado);
 // en Rebajas la tarjeta dice sus tallas; los accesorios sin talla (mochilas, botellas, gorras…) no dicen nada
 const tallasTarjeta=p=>{ const s=new Set(); (p.colores||[]).forEach(c=>{ if(!sinTalla(p,c)) Object.keys(c.tallas||{}).forEach(t=>{ if(hay(p,c,t)) s.add(t); }); }); return s; };
 function precioCardHTML(p){ const reb=enRebaja(p), antes=precioAntes(p), tl=reb?[...tallasTarjeta(p)].sort((a,b)=>{ const i=ORDEN_T.indexOf(a), j=ORDEN_T.indexOf(b); return (i<0?99:i)-(j<0?99:j); }):[];
@@ -964,7 +966,7 @@ function precioCardHTML(p){ const reb=enRebaja(p), antes=precioAntes(p), tl=reb?
     // el color de la tarjeta va a precio normal pero otros colores están en rebaja: que se vea desde la lista
     (()=>{ if(reb||p.desc) return ''; const rc=(p.colores||[]).filter(c=>c.antes>c.precio); if(!rc.length) return '';
       return '<p class="aho">'+(rc.length===1?esc(rc[0].nombre)+' en rebaja: ':rc.length+' colores en rebaja desde ')+money(Math.min(...rc.map(c=>c.precio)))+'</p>'; })()+
-    (reb&&esGym(p)?'<p class="tl">'+AVISO_REB+'</p>':'')+
+    (avisaReb(p)?'<p class="tl">'+AVISO_REB+'</p>':'')+
     (sobrePedido(p)?'<p class="apt">Aparta con '+money(anticipoDe(p.precio))+'</p>':''); }
 function cardHTML(p){ usarColor(p,(p.colores||[])[0]);
   return '<div class="card" role="link" tabindex="0" data-id="'+esc(p.id)+'"'+(p.colFijo?' data-col="'+esc(p.colFijo)+'"':'')+'><div class="ph">'+galTarjeta(p)+tagsHTML(p)+'</div>'+
@@ -1444,7 +1446,7 @@ function pintarProducto(){
     :p.estado==='camino'?('Ya viene en camino'+(p.llegaFecha?', llega aprox. el '+fecha(p.llegaFecha):'')+'. Apártala desde ahora.')
     :p.estado==='disponible'&&p.llegaFecha&&new Date(p.llegaFecha)>new Date()?'Fecha de llegada a Monterrey: aprox. '+fecha(p.llegaFecha)+'. Tu pedido se envía en cuanto llegue. El tiempo de la paquetería es aparte.':'';
 
-  const notaF=[nota,enRebaja(p)&&esGym(p)?AVISO_REB+'.':''].filter(Boolean).join(' '); $('#pvNote').hidden=!notaF; $('#pvNote').textContent=notaF;
+  const notaF=[nota,avisaReb(p)?AVISO_REB+'.':''].filter(Boolean).join(' '); $('#pvNote').hidden=!notaF; $('#pvNote').textContent=notaF;
   const cs=(p.colores||[]).filter(x=>x.nombre);
   $('#pvColorsBox').hidden=cs.length<1; $('#pvColorName').textContent=c.nombre||'';
   $('#pvColors').innerHTML=cs.length>1?cs.map(x=>'<button class="chip'+(x===c?' on':'')+'" data-color="'+esc(x.k)+'">'+esc(x.nombre)+'</button>').join(''):'';
