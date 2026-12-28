@@ -1444,7 +1444,7 @@ function pintarProducto(){
   const nota=p.estado==='early'?(d?(d>new Date()?'Preventa abierta: cierra el '+DIAS[d.getDay()]+' '+d.getDate()+' de '+MESES[d.getMonth()]+'. Apártala antes del cierre.':'La preventa ya cerró. Escríbenos y vemos si aún la conseguimos.'):'Preventa abierta. Apártala antes del cierre.')
     :p.estado==='preventa'?'Se aparta con anticipo. Te avisamos cuando llegue.'
     :p.estado==='camino'?('Ya viene en camino'+(p.llegaFecha?', llega aprox. el '+fecha(p.llegaFecha):'')+'. Apártala desde ahora.')
-    :p.estado==='disponible'&&p.llegaFecha&&new Date(p.llegaFecha)>new Date()?'Fecha de llegada a Monterrey: aprox. '+fecha(p.llegaFecha)+'. Tu pedido se envía en cuanto llegue. El tiempo de la paquetería es aparte.':'';
+    :enCamino(p)?'Fecha de llegada a Monterrey: aprox. '+fecha(p.llegaFecha)+'. Tu pedido se envía en cuanto llegue. El tiempo de la paquetería es aparte.':'';
 
   const notaF=[nota,avisaReb(p)?AVISO_REB+'.':''].filter(Boolean).join(' '); $('#pvNote').hidden=!notaF; $('#pvNote').textContent=notaF;
   const cs=(p.colores||[]).filter(x=>x.nombre);
@@ -1545,7 +1545,7 @@ function pedidoParaCobro(tipo){ const n=(($('#bNombre')||{}).value||nombre||'').
 // envíos tipo Unique (borrador): Monterrey, paquetería económica o express, cada una con su precio;
 // opciones de envío: Monterrey, FedEx o Estafeta, DHL; en compras mayores a gratisMas, gratis
 function envioNuevo(t){ const gratis=t.sub>(+TIENDA.gratisMas||Infinity), s=v=>' <s style="font-weight:500;color:var(--muted)">'+money(v)+'</s>';
-  const ops=[['mty','Monterrey y área metropolitana','A domicilio · llega el mismo día'],['nacional','FedEx o Estafeta','Todo México · 3 a 7 días hábiles · con guía de rastreo'],['express','DHL','Todo México · 1 a 3 días hábiles · con guía de rastreo']];
+  const ops=[['mty','Monterrey y área metropolitana','A domicilio · 1 a 2 días hábiles'],['nacional','FedEx o Estafeta','Todo México · 3 a 7 días hábiles · con guía de rastreo'],['express','DHL','Todo México · 1 a 3 días hábiles · con guía de rastreo']];
   return '<p class="note" style="margin:0 0 8px">'+(gratis?'<b>Tu envío es gratis</b> por comprar más de '+money(TIENDA.gratisMas)+'.':'Envío gratis en compras mayores a '+money(TIENDA.gratisMas)+'.')+'</p>'+
     ops.map(o=>{ const c=costoEnvio(o[0]), paga=envioDe(t.sub,o[0]), no=o[0]==='mty'&&/^\d{5}$/.test(dir.cp)&&!esNL(dir.cp);
       return '<label class="opt'+(entrega===o[0]?' on':'')+'"'+(no?' style="opacity:.45"':'')+'><input type="radio" name="ent" value="'+o[0]+'"'+(entrega===o[0]?' checked':'')+(no?' disabled':'')+'><span><b>'+o[1]+'</b><small>'+(no?'Tu código postal no es de Nuevo León':o[2])+'</small></span>'+
@@ -1554,15 +1554,18 @@ function envioNuevo(t){ const gratis=t.sub>(+TIENDA.gratisMas||Infinity), s=v=>'
     '<p class="note" style="margin:0 0 10px;color:var(--ink)"><b>Entrega estimada:</b> '+textoEntrega(entregaEstimada(bolsa.map(x=>({p:PT.find(y=>y.id===x.id)||prenda(x.id),sp:x.sobrePedido})),entrega))+'.'+(bolsa.some(x=>x.sobrePedido)?' La fecha de los productos sobre pedido depende de la marca.':'')+'</p>'+formEnvio(); }
 // entrega estimada (como las tiendas grandes): entrega inmediata sale hoy; sobre pedido llega a Monterrey de 12 a 15 días naturales (regla del dueño, 22-dic-2026)
 // después del cierre de la preventa (o en su fecha de llegada); luego se suman los días hábiles de la paquetería
+// regla del dueño (27-dic-2026): el día de la compra no cuenta; el pedido sale el siguiente día hábil y de ahí corren los días de la paquetería
+const DESCANSO=['01-01','05-01','09-16','12-25']; // festivos sin paquetería
+const esHabil=d=>d.getDay()%6!==0&&!DESCANSO.includes(String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'));
 const DIAS_ENVIO={mty:[0,1],nacional:[3,7],express:[1,3]};
 const masDias=(d,n)=>{ d=new Date(d); d.setDate(d.getDate()+n); return d; };
-function masHabiles(d,n){ d=new Date(d); while(n>0){ d.setDate(d.getDate()+1); if(d.getDay()%6) n--; } return d; }
+function masHabiles(d,n){ d=new Date(d); while(n>0){ d.setDate(d.getDate()+1); if(esHabil(d)) n--; } return d; }
 function entregaEstimada(items,ent){ const hoy=new Date(); let a0=hoy,a1=hoy;
   // entrega inmediata que aún no llega a Monterrey (con fecha de llegada): sale en cuanto llega
-  items.filter(x=>x.sp||(x.p&&x.p.llegaFecha&&new Date(x.p.llegaFecha)>hoy)).forEach(x=>{ const p=x.p||{}; let b0,b1;
-    if(p.llegaFecha&&new Date(p.llegaFecha)>hoy){ b0=new Date(String(p.llegaFecha).slice(0,10)+"T12:00:00"); b1=masDias(b0,x.sp?5:2); } else { const c=dropDate(p), base=c&&c>hoy?c:hoy; b0=masDias(base,12); b1=masDias(base,15); }
+  items.filter(x=>x.sp||llegaDe(x.p)).forEach(x=>{ const p=x.p||{}; let b0,b1;
+    if(llegaDe(p)){ b0=new Date(String(llegaDe(p)).slice(0,10)+"T12:00:00"); b1=masDias(b0,x.sp?5:2); } else { const c=dropDate(p), base=c&&c>hoy?c:hoy; b0=masDias(base,12); b1=masDias(base,15); }
     if(b0>a0) a0=b0; if(b1>a1) a1=b1; });
-  const [m0,m1]=DIAS_ENVIO[ent]||DIAS_ENVIO.nacional; return [masHabiles(a0,m0),masHabiles(a1,m1)]; }
+  const [m0,m1]=DIAS_ENVIO[ent]||DIAS_ENVIO.nacional; return [masHabiles(a0,1+m0),masHabiles(a1,1+m1)]; }
 function textoEntrega([d0,d1]){ const hoy=new Date(), mismo=(a,b)=>a.toDateString()===b.toDateString(), man=masDias(hoy,1);
   const nom=d=>mismo(d,hoy)?'hoy':mismo(d,man)?'mañana':'el '+d.toLocaleDateString('es-MX',{day:'numeric',month:'long'});
   if(mismo(d0,d1)) return nom(d0);

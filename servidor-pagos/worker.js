@@ -145,18 +145,24 @@ const fechaLarga = s => new Date(String(s).slice(0, 10) + 'T18:00:00Z').toLocale
 const caminoTxt = x => 'En camino'; // solo "En camino", sin fecha (regla del dueño)
 // entrega estimada (igual que la tienda): entrega inmediata sale hoy; sobre pedido llega a Monterrey de 12 a 15 días naturales (regla del dueño, 22-dic-2026)
 // después del cierre de la preventa (o en su fecha de llegada); más los días hábiles de la paquetería. Se fija al primer pago.
+// regla del dueño (27-dic-2026): el día de la compra no cuenta; el pedido sale el siguiente día hábil y de ahí corren los días de la paquetería
+const DESCANSO = ['01-01', '05-01', '09-16', '12-25']; // festivos sin paquetería
+// las fechas se manejan al mediodía de Monterrey (18:00 UTC), para que en la noche no se adelante el día
+const mediodia = s => new Date(String(s).slice(0, 10) + 'T18:00:00Z');
+const hoyMty = () => mediodia(new Date(Date.now() - 6 * 3600e3).toISOString());
+const esHabil = d => d.getUTCDay() % 6 !== 0 && !DESCANSO.includes(d.toISOString().slice(5, 10));
 const DIAS_ENVIO = { m: [0, 1], n: [3, 7], x: [1, 3] };
 const masDias = (d, n) => new Date(+d + n * DIA);
-function masHabiles(d, n) { d = new Date(d); while (n > 0) { d = new Date(+d + DIA); const w = d.getUTCDay(); if (w !== 0 && w !== 6) n--; } return d; }
+function masHabiles(d, n) { d = new Date(d); while (n > 0) { d = new Date(+d + DIA); if (esHabil(d)) n--; } return d; }
 function entregaEstimada(its, ent) {
-  const hoy = new Date(); let a0 = hoy, a1 = hoy;
-  for (const x of its.filter(x => x.sp || (x.llegaFecha && new Date(x.llegaFecha) > hoy))) { // entrega inmediata que aún no llega: su fecha de llegada
-    let b0, b1; const lleg = x.llegaFecha ? new Date(String(x.llegaFecha).slice(0, 10) + "T18:00:00Z") : null, cierre = x.dropFecha ? new Date(x.dropFecha.slice(0, 16) + 'Z') : null;
-    if (lleg && lleg > hoy) { b0 = lleg; b1 = masDias(lleg, x.sp ? 5 : 2); }
+  const hoy = hoyMty(); let a0 = hoy, a1 = hoy;
+  for (const x of its.filter(x => x.sp || (x.llegaFecha && mediodia(x.llegaFecha) >= hoy))) { // entrega inmediata que aún no llega: su fecha de llegada
+    let b0, b1; const lleg = x.llegaFecha ? mediodia(x.llegaFecha) : null, cierre = x.dropFecha ? mediodia(x.dropFecha) : null;
+    if (lleg && lleg >= hoy) { b0 = lleg; b1 = masDias(lleg, x.sp ? 5 : 2); }
  else { const base = cierre && cierre > hoy ? cierre : hoy; b0 = masDias(base, 12); b1 = masDias(base, 15); }
     if (b0 > a0) a0 = b0; if (b1 > a1) a1 = b1;
   }
-  const [m0, m1] = DIAS_ENVIO[ent] || DIAS_ENVIO.n; return [masHabiles(a0, m0).toISOString(), masHabiles(a1, m1).toISOString()];
+  const [m0, m1] = DIAS_ENVIO[ent] || DIAS_ENVIO.n; return [masHabiles(a0, 1 + m0).toISOString(), masHabiles(a1, 1 + m1).toISOString()];
 }
 function textoEntrega(r) {
   if (!r) return '';
