@@ -765,6 +765,8 @@ function aplicarSincro(){ PT.forEach(p=>{ if(p.estado==='disponible') return; co
   const nv=[]; (s.nuevos||[]).forEach(n=>{ const t3=Object.keys(n.tallas||{}).filter(t=>['XS','S','M','L','XL'].includes(String(t).toUpperCase())).length>=3;
     if(t3&&!n.agotado&&!p.colores.some(c=>normC(c.nombre)===normC(n.nombre))&&!nv.some(c=>normC(c.nombre)===normC(n.nombre))) nv.push(Object.assign({},n,{d:0,nuevo:true})); });
   if(nv.length) p.colores=nv.sort((a,b)=>String(b.desde||'').localeCompare(String(a.desde||''))).concat(p.colores);
+  // el color principal que escogiste en el Catálogo siempre va primero, también antes que los nuevos del robot
+  const pr=p.principal&&p.colores.find(c=>c.k===p.principal); if(pr) p.colores=[pr].concat(p.colores.filter(c=>c!==pr));
   p.colores.forEach(c=>{ const f=(s.fotos||{})[c.k]; if(f&&f.length) c.fotos=f.slice(); });
   // tu precio normal se mueve igual que el de la marca: precio × (dólares de la marca hoy ÷ dólares con los que hiciste tu precio)
   const base=+p.precioNormal||+p.precioBase||0, u=+p.usd>0?+p.usd:(s.b===+p.precioBase?+s.u:0); if(!(u>0)||!base) return;
@@ -885,7 +887,7 @@ function filtrar(sinTipo){
   else if(orden==='mayor') r.sort((a,b)=>b.precio-a.precio);
   else {
     // primero las que moviste a mano en el Catálogo (en ese orden) y las destacadas; el resto, de la más nueva a la más vieja
-    const rango=p=>p.fijo?0:p.destacado?1:2;
+    const rango=p=>p.alFinal?3:p.fijo?0:p.destacado?1:2; // alFinal = "Mandar al final" en el Catálogo
     // con una marca elegida: sus colecciones primero (TIENDA.gruposOrden). Gymshark, el resto como se subió, sin fecha de la marca
     const mk=sinAcento(fMarca), gs=fMarca&&TIENDA.gruposOrden[mk], fec=mk==='gymshark'?p=>+p.creado||0:fechaDe;
     const hasta=TIENDA.gruposHasta[mk]||0;
