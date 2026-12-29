@@ -356,6 +356,8 @@ footer.pie button,footer.pie a{all:unset;cursor:pointer;color:var(--ink);font-we
 .it small{display:block;color:var(--muted);font-size:13px}
 .it .x{all:unset;cursor:pointer;color:var(--muted);font-size:13px;text-decoration:underline;align-self:start}
 .it .p{font-weight:800;font-size:14px;margin-top:4px}
+.it.agotada img,.it.agotada b,.it.agotada small,.it.agotada .p{opacity:.45}
+.it .agot-t{margin:4px 0 0;font-size:13px;font-weight:800;color:#c0392b}
 .opt{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:8px;cursor:pointer}
 .opt input{margin-top:3px;accent-color:var(--ink);width:18px;height:18px}
 .opt b{display:block;font-size:14px}
@@ -820,6 +822,17 @@ const TALLAS_ROPA=['XS','S','M','L','XL','2XL','3XL'];
 function sinTalla(p,c){ if(!esAcc(p)) return false; const k=Object.keys((c||{}).tallas||{});
   return !k.length||k.every(t=>/^(única|unica|one size|one-size|os|default title)$/i.test(t))||(k.length===6&&['XS','S','M','L','XL','2XL'].every(t=>k.includes(t))); }
 function tallasDe(p,c){ if(sinTalla(p,c)) return []; const t=(c||{}).tallas||{}; return Object.keys(t).sort((a,b)=>{ const i=ORDEN_T.indexOf(a),j=ORDEN_T.indexOf(b); if(i>=0&&j>=0) return i-j; if(i>=0) return -1; if(j>=0) return 1; return parseFloat(a)-parseFloat(b)||a.localeCompare(b); }); }
+/* ---------- existencias de entrega inmediata ----------
+   datos.json trae las piezas; las que ya se pagaron con tarjeta se restan al abrir (n = 1 vendida, -1 regresó).
+   vt = ventas que el Catálogo ya descontó: esas no se restan otra vez. EXIST guarda cuántas quedan de cada color y talla. */
+const EXIST=new Map(), claveEx=(id,c,t)=>id+'|'+(c||'')+'|'+(t||'');
+function aplicarVentas(prods,ventas){ const P0=new Map(prods.map(p=>[p.id,p]));
+  const net=new Map(); ventas.forEach(v=>{ const p=P0.get(v.id); if(!p||p.estado!=='disponible'||(p.vt||[]).includes(v.v)) return; const k=claveEx(v.id,v.c,v.t); net.set(k,(net.get(k)||0)+(+v.n||0)); });
+  prods.forEach(p=>{ if(p.estado!=='disponible') return; (p.colores||[]).forEach(c=>Object.keys(c.tallas||{}).forEach(t=>{ const k=claveEx(p.id,c.nombre,t), q=Math.max(0,(+c.tallas[t]||0)-(net.get(k)||0));
+    c.tallas[t]=q; EXIST.set(k,q); })); }); }
+// cuántas quedan de lo que hay en la bolsa; null = sobre pedido o no se sabe (no se revisa)
+function claveBolsa(x){ if(x.sobrePedido) return ''; if(x.talla) return claveEx(x.id,x.color,x.talla); const ini=claveEx(x.id,x.color,''); return [...EXIST.keys()].find(k=>k.startsWith(ini))||''; }
+function agotadasBolsa(){ const usadas={}, fuera=new Set(); bolsa.forEach((x,i)=>{ const k=claveBolsa(x); if(!k||!EXIST.has(k)) return; usadas[k]=(usadas[k]||0)+1; if(usadas[k]>EXIST.get(k)) fuera.add(i); }); return fuera; }
 function hay(p,c,t){ return p.estado!=='disponible'||(+((c.tallas||{})[t])||0)>0; }
 /* Regla de tallas mínimas: una prenda sobre pedido solo sale si al menos UN color tiene 3 o más tallas
    disponibles entre XS, S, M, L, XL y 2XL (3XL y 4XL no cuentan). Si ninguno cumple, se esconde completa;
@@ -1512,6 +1525,8 @@ $('#btnAdd').addEventListener('click',()=>{
   if(p.estado==='disponible'&&!tallasConStock(p).size){ window.open(wa('Hola, ¿me avisas cuando tengas de nuevo '+p.nombre+(p.marca?' de '+p.marca:'')+'?'),'_blank'); return; }
   const ts=tallasDe(p,c);
   if(ts.length&&!curTalla){ $('#pvErr').hidden=false; $('#pvSizes').scrollIntoView({behavior:'smooth',block:'center'}); return; }
+  if(p.estado==='disponible'){ const x={id:p.base?p.base.id:p.id,color:c.nombre||'',talla:curTalla,sobrePedido:false}, k=claveBolsa(x), q=EXIST.get(k);
+    if(k&&q!=null&&bolsa.filter(b=>claveBolsa(b)===k).length>=q){ toast(q?'Ya tienes en tu bolsa '+(q===1?'la última pieza':'las últimas '+q+' piezas')+' de esta talla':'Esta talla se agotó'); return; } }
   bolsa.push({id:p.base?p.base.id:p.id,nombre:p.nombre,marca:p.marca||'',color:c.nombre||'',talla:curTalla,precio:p.precio,foto:(c.fotos&&c.fotos[0])||foto1(p),estado:p.estadoTxt||{early:'Sobre pedido',preventa:'Sobre pedido',camino:'En camino'}[p.estado]||(enCamino(p)?txtCamino(p):''),sobrePedido:sobrePedido(p)});
   guardarBolsa(); curTalla=''; pintarProducto();
   avisoAgregado(bolsa[bolsa.length-1]); // te quedas en la prenda; el número de la bolsa ya cambió
@@ -1571,6 +1586,12 @@ function conComision(neto){ const t=TIENDA.tarjeta, iva=1+(+t.iva||0)/100, pct=(
 function cobroTarjeta(){ const t=totales(), inm=bolsa.filter(x=>!x.sobrePedido).reduce((a,x)=>a+(+x.precio||0),0), sp=t.sub-inm;
   const todo=pagoHoy==='todo'||sp<=0, neto=todo?t.tot:inm+anticipoDe(sp), cobro=conComision(neto);
   return {inm,sp,todo,neto,resto:t.tot-neto,cobro,comision:cobro-neto,t}; }
+// número al azar de este celular: si el cliente cierra el pago y lo intenta otra vez, no se bloquea a sí mismo
+function quienSoy(){ let q=LS.get('quien',''); if(!q){ q=Math.random().toString(36).slice(2)+Date.now().toString(36); LS.set('quien',q); } return q; }
+// el servidor dice que ya no alcanza una pieza (o que alguien está pagando la última): se marca en la bolsa y en la tienda
+function sinPiezas(j){ (j.agotadas||[]).forEach(a=>{ EXIST.set(claveEx(a.id,a.color,a.talla),+a.quedan||0); const p=PT.find(y=>y.id===a.id), c=p&&(p.colores||[]).find(y=>(y.nombre||'')===a.color); if(c&&c.tallas) c.tallas[a.talla]=+a.quedan||0; });
+  if((j.agotadas||[]).length) render();
+  pintarBolsa(); if(j.ocupada) $('#bolsaFoot').insertAdjacentHTML('afterbegin','<p class="plazo-aviso" style="margin:0 0 10px;font-weight:600;color:var(--ink)">'+esc(j.error)+'</p>'); }
 // manda al cliente a Mercado Pago. Sin servidor (modo prueba) solo avisa cuánto se cobraría.
 async function irAPagar(d){ const t=TIENDA.tarjeta;
   LS.set('pagoPend',{folio:d.folio,hash:d.hash,cobro:d.cobro,tipo:d.tipo,neto:d.neto,resto:d.resto,fecha:Date.now()});
@@ -1579,8 +1600,8 @@ async function irAPagar(d){ const t=TIENDA.tarjeta;
     box.innerHTML='<b>Modo prueba:</b> todavía no hay cuenta de Mercado Pago conectada. Aquí se abriría Mercado Pago para cobrar <b>'+money(d.cobro)+'</b>'+' (pedido '+esc(d.folio)+(d.tipo==='resto'?', pago del resto':'')+'). No se cobró nada.';
     document.querySelectorAll('.demo-pago').forEach(x=>x.remove()); if(b&&b.parentNode) b.parentNode.insertBefore(box,b.nextSibling); else toast('Modo prueba: se cobrarían '+money(d.cobro)); return; }
   try{ if(b&&b.tagName==='BUTTON'){ b.disabled=true; b.textContent='Abriendo Mercado Pago…'; }
-    const r=await fetch(t.servidor.replace(/\/$/,'')+'/cobro',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});
-    const j=await r.json(); if(!r.ok||!j.url) throw new Error(j.error||'No se pudo abrir el pago');
+    const r=await fetch(t.servidor.replace(/\/$/,'')+'/cobro',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({quien:quienSoy()},d))});
+    const j=await r.json(); if(r.status===409&&d.tipo==='pedido'){ sinPiezas(j); return; } if(!r.ok||!j.url) throw new Error(j.error||'No se pudo abrir el pago');
     location.href=j.url;
   }catch(e){ toast(e.message||'No se pudo abrir el pago, intenta otra vez'); if(b&&b.tagName==='BUTTON'){ b.disabled=false; b.textContent='Intentar otra vez'; } } }
 function pedidoParaCobro(tipo){ const n=(($('#bNombre')||{}).value||nombre||'').trim(), ln=linkPedido();
@@ -1691,9 +1712,9 @@ $('#ovBolsa').addEventListener('change',e=>{ if(e.target.id!=='bPromo') return; 
 
 function pintarBolsa(){
   if(!bolsa.length){ $('#bolsaBody').innerHTML='<p class="empty">Tu bolsa está vacía.</p>'; $('#bolsaFoot').innerHTML='<button class="btn full" data-close>Seguir viendo</button>'; return; }
-  const t=totales();
-  $('#bolsaBody').innerHTML=bolsa.map((x,i)=>'<div class="it">'+(x.foto?'<img src="'+esc(x.foto)+'" alt="">':'<img alt="">')+
-      '<div><b>'+esc(x.nombre)+'</b><small>'+esc([x.marca,x.color,x.talla?'Talla '+x.talla:'',x.estado].filter(Boolean).join(' · '))+'</small><p class="p">'+money(x.precio)+'</p></div>'+
+  const t=totales(), ag=agotadasBolsa();
+  $('#bolsaBody').innerHTML=bolsa.map((x,i)=>'<div class="it'+(ag.has(i)?' agotada':'')+'">'+(x.foto?'<img src="'+esc(x.foto)+'" alt="">':'<img alt="">')+
+      '<div><b>'+esc(x.nombre)+'</b><small>'+esc([x.marca,x.color,x.talla?'Talla '+x.talla:'',x.estado].filter(Boolean).join(' · '))+'</small><p class="p">'+money(x.precio)+'</p>'+(ag.has(i)?'<p class="agot-t">Agotada</p>':'')+'</div>'+
       '<button class="x" data-quitar="'+i+'">Quitar</button></div>').join('')+
     '<p class="lbl" style="margin-top:20px">Entrega</p>'+
     (tarjetaOn()?envioNuevo(t):
@@ -1711,6 +1732,8 @@ function pintarBolsa(){
     (t.hayPedido?'<div class="tot apt-tot"><span>Aparta hoy con</span><span>'+money(t.hoy)+'</span></div><div class="tot"><span>Liquidas al llegar</span><span>'+money(t.resto)+'</span></div>'+
       // si paga solo el anticipo: aviso del plazo (Términos › Pagos y anticipo)
       '<p class="plazo-aviso">Tienes 30 días a partir de tu orden para liquidar. Si no se liquida, el pedido se cancela y el anticipo no es reembolsable.</p>':''))+'</div>';
+  // se agotó algo mientras estaba en la bolsa: primero se quita
+  if(ag.size){ $('#bolsaFoot').innerHTML='<p class="plazo-aviso" style="margin:0 0 10px;font-weight:600;color:var(--ink)">'+(ag.size===1?'Una de tus prendas se agotó. Quítala para continuar.':'Algunas de tus prendas se agotaron. Quítalas para continuar.')+'</p><button type="button" class="btn full" id="btnAgotadas">'+(ag.size===1?'Quitar la prenda agotada':'Quitar las prendas agotadas')+'</button>'; return; }
   // con tarjeta: un botón que abre Mercado Pago (el pedido igual se puede mandar por WhatsApp)
   if(pago==='tarjeta'){ const c=cobroTarjeta();
     $('#bolsaFoot').innerHTML='<p class="note" style="text-align:center;margin:0 0 4px;color:var(--ink)">Tu número de pedido: <b>'+esc(folioPedido())+'</b></p><p class="note" style="text-align:center;margin:0 0 8px">Al continuar, aceptas que te contactemos sobre este pedido.</p><button type="button" class="btn full" id="btnTarjeta">Pagar con tarjeta · '+money(c.cobro)+'</button>'+
@@ -1725,6 +1748,7 @@ function pintarBolsa(){
     '<button type="button" class="linkimg" data-env="2">Guardar imagen del pedido</button>';
   actualizarPedido();
 }
+document.addEventListener('click',e=>{ if(!e.target.closest('#btnAgotadas')) return; const ag=agotadasBolsa(); bolsa=bolsa.filter((x,i)=>!ag.has(i)); guardarBolsa(); pintarBolsa(); });
 function mensaje(){
   const t=totales(), n=($('#bNombre')||{}).value||nombre;
   const lineas=bolsa.map((x,i)=>(i+1)+'. '+x.nombre+(x.marca?' ('+x.marca+')':'')+(x.color?' · '+x.color:'')+(x.talla?' · Talla '+x.talla:'')+(x.estado?' · '+x.estado:'')+' — '+money(x.precio));
@@ -1926,7 +1950,11 @@ const pColores=Promise.all([
   fetch(ARRIBA+'sincro.json',{cache:'no-cache'}).then(r=>r.ok?r.json():{}).catch(()=>({})).then(m=>{ SINCRO=m&&typeof m==='object'?m:{}; })]);
 // solo para revisar en el borrador: prendas de prueba que no están en la tienda real
 const pPrueba=BORRADOR?fetch((ARRIBA?'':'borrador/')+'prueba-rebajas.json',{cache:'no-cache'}).then(r=>r.ok?r.json():[]).catch(()=>[]):Promise.resolve([]);
-fetch(ARRIBA+'datos.json',{cache:'no-cache'}).then(r=>r.ok?r.json():{productos:[]}).catch(()=>({productos:[]})).then(d=>pColores.then(()=>pPrueba).then(x=>{ if(Array.isArray(x)&&x.length) d.productos=(d.productos||[]).concat(x); return d; })).then(d=>{
+// piezas de entrega inmediata que ya se vendieron con tarjeta (las lleva el servidor de pagos); si tarda o falla, la tienda abre igual
+const pVentas=(TIENDA.tarjeta||{}).servidor?Promise.race([
+  fetch(TIENDA.tarjeta.servidor.replace(/\/$/,'')+'/existencias',{cache:'no-store'}).then(r=>r.ok?r.json():{}).then(j=>Array.isArray(j.ventas)?j.ventas:[]).catch(()=>[]),
+  new Promise(r=>setTimeout(()=>r([]),2500))]):Promise.resolve([]);
+fetch(ARRIBA+'datos.json',{cache:'no-cache'}).then(r=>r.ok?r.json():{productos:[]}).catch(()=>({productos:[]})).then(d=>pVentas.then(v=>{ aplicarVentas(d.productos||[],v); return d; })).then(d=>pColores.then(()=>pPrueba).then(x=>{ if(Array.isArray(x)&&x.length) d.productos=(d.productos||[]).concat(x); return d; })).then(d=>{
   if(ARRIBA){ const f=s=>s&&!/^(https?:|\/|\.\.\/)/.test(s)?ARRIBA+s:s;
     (d.productos||[]).forEach(p=>(p.colores||[]).forEach(c=>{ c.fotos=(c.fotos||[]).map(f); }));
     ((d.inicio||{}).banners||[]).forEach(b=>{ b.img=f(b.img); b.imgPc=f(b.imgPc); b.video=f(b.video); b.videoPc=f(b.videoPc); });
