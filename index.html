@@ -608,6 +608,7 @@ footer .c{text-align:center;color:var(--muted);font-size:12px}
     </ul>
     <h3>Privacidad</h3>
     <p>Tus datos (nombre, teléfono, correo y dirección) solo se usan para tu pedido y tu envío, y para contactarte sobre tu pedido; por ejemplo, si tu pago no se completó. No los compartimos con nadie.</p>
+    <p>Usamos el píxel de Meta (Facebook e Instagram) para medir nuestros anuncios. Registra tu visita, los productos que ves, lo que agregas a tu bolsa y si completas una compra. No le enviamos tu nombre, teléfono, correo ni dirección.</p>
   </div>
 </div></div>
 
@@ -686,7 +687,9 @@ const TIENDA={
   tarjeta:{activo:true, servidor:'https://dealer-pagos.8szjvm8znm.workers.dev', pct:3.49, fijo:4, iva:16},
   // ENVÍOS nuevos (van junto con la tarjeta): FedEx o Estafeta y DHL.
   // Arriba de gratisMas el envío es gratis (envioTope 0 = sin tope); zonas extendidas o paquetes muy grandes se cotizan aparte
-  envioFedex:170, envioExpress:250, envioTope:0
+  envioFedex:170, envioExpress:250, envioTope:0,
+  // PÍXEL DE META (anuncios de Facebook e Instagram): cuenta DEALER SPORTSMX. Vacío = apagado.
+  pixel:'2228619001294681'
 };
 const $=(s,el=document)=>el.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1257,6 +1260,23 @@ const BORRADOR=/\/borrador\/|localhost|127\.0\.0\.1/.test(location.href);
 // Muestra "Revisar tipo" en las prendas que no se pudieron clasificar. El cliente nunca lo ve.
 const ADMIN=(()=>{ try{ const q=new URLSearchParams(location.search).get('admin');
   if(q!==null) localStorage.setItem('fwmx_admin',q==='0'?'':'1'); return !!localStorage.getItem('fwmx_admin'); }catch(e){ return false; } })();
+/* ---------- píxel de Meta: mide los anuncios (ver prenda, bolsa, pago, compra) ----------
+   Solo en la tienda real. No carga en el borrador, ni en tu modo administrador, ni al abrir un link de pedido (#pedido trae datos del cliente).
+   Nunca se le manda nombre, teléfono, correo ni dirección; autoConfig apagado para que no lea botones ni formularios. */
+const PX_ON=!!TIENDA.pixel&&/^(www\.)?dealersportsmx\.com$/.test(location.hostname)&&!BORRADOR&&!ADMIN&&!(location.hash||'').startsWith('#pedido=');
+if(PX_ON) try{ const f=window.fbq=function(){ f.callMethod?f.callMethod.apply(f,arguments):f.queue.push(arguments); };
+  window._fbq=f; f.push=f; f.loaded=true; f.version='2.0'; f.queue=[]; f.disablePushState=true;
+  f('set','autoConfig',false,TIENDA.pixel); f('init',TIENDA.pixel); f('track','PageView');
+  const s=document.createElement('script'); s.async=true; s.src='https://connect.facebook.net/es_LA/fbevents.js'; document.head.appendChild(s); }catch(e){}
+function px(ev,datos,id,propio){ try{ if(BORRADOR) console.log('[pixel] '+ev+' '+JSON.stringify(datos||{})+(id?' id='+id:''));
+  if(PX_ON) window.fbq(propio?'trackCustom':'track',ev,datos||{},id?{eventID:id}:undefined); }catch(e){} }
+const pxPrendas=(its,total)=>({content_type:'product',content_ids:its.map(x=>x.id),contents:its.map(x=>({id:x.id,quantity:1})),num_items:its.length,value:Math.round(+total||0),currency:'MXN'});
+let pxVista='';
+function pxVer(p){ const id=p.base?p.base.id:p.id; if(pxVista===id) return; pxVista=id;
+  px('ViewContent',{content_type:'product',content_ids:[id],content_name:p.nombre||'',content_category:p.marca||'',value:Math.round(+p.precio||0),currency:'MXN'}); }
+// compra pagada con tarjeta: una sola vez por pedido (el pago del resto no cuenta como otra compra)
+function pxCompra(pend){ const ya=LS.get('pxCompras',[]); if(pend.tipo!=='pedido'||ya.includes(pend.folio)) return; LS.set('pxCompras',ya.concat(pend.folio).slice(-20));
+  const its=String(pend.hash||'').split('!')[1]||''; px('Purchase',pxPrendas(its.split(',').filter(Boolean).map(s=>({id:s.split('~')[0]})),(+pend.neto||0)+(+pend.resto||0)),pend.folio); }
 function modo(ini){ enInicio=ini; $('#inicio').hidden=!ini; $('#lista').hidden=ini; }
 function seccion(id,hay,aviso){ const s=$('#'+id); s.hidden=!hay&&!BORRADOR; return hay?'':'<div class="vacio">'+aviso+'</div>'; }
 let bnT=null, bnN=0, bnDesde=0, bnAuto=false;
@@ -1436,7 +1456,7 @@ function abrirProducto(id,sinHistorial,colorK){
   // si en la tarjeta escogiste un color, la prenda abre en ese color
   cur=p; curColor=(colorK&&(p.colores||[]).find(x=>x.k===colorK))||(p.colores||[])[0]||null; curTalla='';
   if(!sinHistorial) try{ history.pushState({p:id},'','#'+encodeURIComponent(id)); }catch(e){}
-  pintarProducto(); $('#pv').hidden=false; $('#buy').hidden=false; $('#pv').scrollTop=0; document.body.style.overflow='hidden';
+  pintarProducto(); $('#pv').hidden=false; $('#buy').hidden=false; $('#pv').scrollTop=0; document.body.style.overflow='hidden'; pxVer(p);
 }
 function cerrarProducto(){ if(cur) usarColor(cur,(cur.colores||[])[0]); $('#pv').hidden=true; $('#buy').hidden=true; cur=null; if(!abierto.length) document.body.style.overflow=''; }
 $('#pvBack').addEventListener('click',()=>{ if(history.state&&history.state.p) history.back(); else cerrarProducto(); });
@@ -1495,6 +1515,7 @@ $('#btnAdd').addEventListener('click',()=>{
   bolsa.push({id:p.base?p.base.id:p.id,nombre:p.nombre,marca:p.marca||'',color:c.nombre||'',talla:curTalla,precio:p.precio,foto:(c.fotos&&c.fotos[0])||foto1(p),estado:p.estadoTxt||{early:'Sobre pedido',preventa:'Sobre pedido',camino:'En camino'}[p.estado]||(enCamino(p)?txtCamino(p):''),sobrePedido:sobrePedido(p)});
   guardarBolsa(); curTalla=''; pintarProducto();
   avisoAgregado(bolsa[bolsa.length-1]); // te quedas en la prenda; el número de la bolsa ya cambió
+  px('AddToCart',Object.assign(pxPrendas([bolsa[bolsa.length-1]],p.precio),{content_name:p.nombre||'',content_category:p.marca||''}));
 });
 /* Aviso de "Agregado a tu bolsa": foto, nombre, talla y color, con Seguir comprando / Ver bolsa */
 let addokT=0;
@@ -1663,7 +1684,9 @@ function totalesTarjeta(){ const c=cobroTarjeta();
 $('#ovBolsa').addEventListener('change',e=>{
   if(e.target.name==='phoy'){ pagoHoy=e.target.value; LS.set('pagoHoy',pagoHoy); pintarBolsa(); } });
 document.addEventListener('click',e=>{ const b=e.target.closest('#btnTarjeta'); if(!b) return; e.preventDefault();
-  if(!revisarDir()) return; const c=cobroTarjeta(); const d=pedidoParaCobro('pedido'); d.cobro=c.cobro; d.neto=c.neto; d.resto=c.resto; irAPagar(d); });
+  if(!revisarDir()) return; const c=cobroTarjeta(); const d=pedidoParaCobro('pedido'); d.cobro=c.cobro; d.neto=c.neto; d.resto=c.resto; px('InitiateCheckout',pxPrendas(bolsa,c.t.tot)); irAPagar(d); });
+// pedido por WhatsApp o DM: se mide aparte, no como compra
+document.addEventListener('click',e=>{ const b=e.target.closest('#btnPedir,#btnDm'); if(!b||e.defaultPrevented||!bolsa.length) return; px('Contact',pxPrendas(bolsa,totales().tot)); });
 $('#ovBolsa').addEventListener('change',e=>{ if(e.target.id!=='bPromo') return; dir.promo=e.target.checked?'1':''; LS.set('dir',dir); actualizarPedido(); });
 
 function pintarBolsa(){
@@ -1956,7 +1979,7 @@ fetch(ARRIBA+'datos.json',{cache:'no-cache'}).then(r=>r.ok?r.json():{productos:[
     if(st==='approved'&&pend.tipo==='pedido'){ bolsa=[]; guardarBolsa(); }
     verPedido(pend.hash);
     const ok=st==='approved', esp=st==='pending'||st==='in_process';
-    if(ok) pintarGracias(pend);
+    if(ok){ pintarGracias(pend); pxCompra(pend); }
     $('#pdBody').insertAdjacentHTML('afterbegin','<p class="plazo-aviso" style="margin:0 0 12px;font-weight:700;color:var(--ink)">'+
       (ok?'¡Pago recibido! Gracias por tu compra.<span style="display:block;font-weight:500;margin-top:4px">Te enviamos la confirmación a tu correo y ahí te avisaremos cada avance de tu pedido. No necesitas enviarnos comprobante.</span>':esp?'Tu pago está en revisión de Mercado Pago. Te avisamos en cuanto se apruebe.':'El pago no se completó. Puedes intentar otra vez o pagar por transferencia.')+'</p>'+
       (ok?'<a class="btn o full" style="margin-bottom:12px" target="_blank" rel="noopener" href="'+esc(wa('Hola, tengo una duda sobre mi pedido *'+pend.folio+'*.\n\nVer pedido:\n'+location.origin+location.pathname+'#pedido='+pend.hash))+'">¿Dudas? Escríbenos por WhatsApp</a>':''));
