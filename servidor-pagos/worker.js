@@ -5,6 +5,7 @@
 //   POST /cobro   {tipo:"pedido"|"resto", folio, hash, modo?, nombre?, entrega?}  → {url}
 //   GET  /estado?folio=DSM-...   → {pagado, pagos:[{fecha, neto, tarjeta, meses}]}
 //   GET  /estado?folio=…&tel=últimos4 → además en qué va el pedido (Rastrea tu pedido)
+//   GET  /existencias → {ventas:[{v, id, c, t, n}]} piezas de entrega inmediata vendidas con tarjeta (la tienda y el Catálogo las descuentan)
 //   Con tu clave (header X-Clave = secreto PANEL_CLAVE), para tu app Pedidos:
 //   GET /pedidos · POST /pedidos/etapa {folio, etapa, guia?, paq?, avisar?} · POST /telegram {accion} · GET /revisar
 // Los pedidos se guardan en Cloudflare KV (binding PEDIDOS). Cada 10 min (Cron) revisa pagos nuevos, pagos sin terminar y saldos.
@@ -59,6 +60,99 @@ function revisar(items, d) {
     if (!sp) inm += x.precio;
   }
   return { sub, inm, sp: sub - inm };
+}
+
+// ---------- existencias de entrega inmediata (también "En camino") ----------
+// La tienda publica cuántas piezas hay (datos.json). Cada venta con tarjeta se anota aquí y se resta al momento:
+//   KV "v:<folio>" = lo que se llevó ese pedido · KV "stock" = la lista junta (lo que lee la tienda) · KV "a:<pieza>" = apartada mientras alguien paga
+// n = 1 vendida, n = -1 regresó (pedido cancelado). Cuando tu Catálogo ya la descontó, su número v queda en la prenda (vt) y aquí deja de contar.
+const APARTA_MIN = 15; // minutos que se guarda la pieza mientras el cliente paga
+const claveP = (id, c, t) => id + '|' + c + '|' + t;
+// busca la talla en la tienda; null = no es de entrega inmediata o no se encontró (no se revisa)
+function piezaDe(P, x) {
+  const p = P.get(x.id); if (!p || p.estado !== 'disponible') return null;
+  const c = (p.colores || []).find(c => (c.nombre || '') === (x.color || '')); if (!c) return null;
+  const ts = c.tallas || {}, ks = Object.keys(ts);
+  const t = x.talla || ks.find(k => +ts[k] > 0) || ks[0]; if (!t || !(t in ts)) return null; // accesorios: van sin talla
+  return { k: claveP(p.id, c.nombre || '', t), id: p.id, c: c.nombre || '', t, hay: Math.max(0, +ts[t] || 0), vt: p.vt || [], nombre: p.nombre };
+}
+async function leerVentas(env) { return ((env.PEDIDOS && await env.PEDIDOS.get('stock', 'json')) || {}).ventas || []; }
+const vendidasDe = (ventas, z) => ventas.reduce((a, v) => a + (v.id === z.id && v.c === z.c && v.t === z.t && !z.vt.includes(v.v) ? v.n : 0), 0);
+const quedanDe = (ventas, z) => z.hay - vendidasDe(ventas, z);
+// junta las piezas iguales del pedido: [{pieza, n}]
+function porPieza(items, P) {
+  const m = new Map();
+  for (const x of items) { const z = piezaDe(P, x); if (!z) continue; const g = m.get(z.k) || { z, n: 0 }; g.n++; m.set(z.k, g); }
+  return [...m.values()];
+}
+async function huella(s) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(b)].slice(0, 7).map(x => x.toString(16).padStart(2, '0')).join(''); }
+// guarda lo de un pedido y lo mete a la lista junta (si dos pagos caen al mismo tiempo, la revisión de cada 10 min lo empareja)
+async function guardarVenta(env, folio, reg) {
+  await env.PEDIDOS.put('v:' + folio, JSON.stringify(reg), { metadata: { n: reg.v.length } });
+  const st = (await env.PEDIDOS.get('stock', 'json')) || { ventas: [] };
+  st.ventas = st.ventas.filter(v => v.f !== folio).concat(reg.v.map(v => ({ ...v, f: folio })));
+  await env.PEDIDOS.put('stock', JSON.stringify(st)); return st.ventas;
+}
+async function emparejarVentas(env) {
+  const st = (await env.PEDIDOS.get('stock', 'json')) || { ventas: [] }, tiene = {}; let cursor, cambio = false;
+  st.ventas.forEach(v => { tiene[v.f] = (tiene[v.f] || 0) + 1; });
+  do {
+    const r = await env.PEDIDOS.list({ prefix: 'v:', cursor }); cursor = r.list_complete ? null : r.cursor;
+    for (const k of r.keys) {
+      const folio = k.name.slice(2); if ((k.metadata || {}).n <= (tiene[folio] || 0)) continue;
+      const reg = await env.PEDIDOS.get(k.name, 'json'); if (!reg) continue;
+      st.ventas = st.ventas.filter(v => v.f !== folio).concat(reg.v.map(v => ({ ...v, f: folio }))); cambio = true;
+    }
+  } while (cursor);
+  if (cambio) await env.PEDIDOS.put('stock', JSON.stringify(st));
+}
+// antes de cobrar: que alcancen las piezas y que nadie más esté pagando la última
+async function revisarPiezas(env, ped, P, quien) {
+  if (!env.PEDIDOS || await env.PEDIDOS.get('v:' + ped.folio)) return { apartar: [] }; // este pedido ya se pagó: sus piezas ya están descontadas
+  const grupos = porPieza(ped.items, P); if (!grupos.length) return { apartar: [] };
+  const ventas = await leerVentas(env), agotadas = []; let ocupada = false;
+  for (const { z, n } of grupos) {
+    const q = quedanDe(ventas, z); if (q < n) { agotadas.push({ id: z.id, color: z.c, talla: z.t, quedan: Math.max(0, q) }); continue; }
+    const ap = ((await env.PEDIDOS.get('a:' + encodeURIComponent(z.k), 'json')) || []).filter(a => a.hasta > Date.now() && a.quien !== quien && a.folio !== ped.folio);
+    if (q - ap.reduce((a, x) => a + x.n, 0) < n) ocupada = true;
+  }
+  if (agotadas.length) return { agotadas, error: 'Una de tus prendas se acaba de agotar. Quítala de tu bolsa para continuar.' };
+  if (ocupada) return { ocupada, error: 'Otra persona está pagando la última pieza. Intenta de nuevo en ' + APARTA_MIN + ' minutos.' };
+  return { apartar: grupos };
+}
+async function apartarPiezas(env, folio, quien, grupos, soltar) {
+  for (const { z, n } of grupos) {
+    const k = 'a:' + encodeURIComponent(z.k), otros = ((await env.PEDIDOS.get(k, 'json')) || []).filter(a => a.hasta > Date.now() && a.folio !== folio && a.quien !== quien);
+    if (!soltar) otros.push({ folio, quien, n, hasta: Date.now() + APARTA_MIN * 60000 });
+    if (otros.length) await env.PEDIDOS.put(k, JSON.stringify(otros), { expirationTtl: APARTA_MIN * 60 }); else await env.PEDIDOS.delete(k);
+  }
+}
+// al pagarse: descuenta las piezas una sola vez por pedido y regresa el texto para tu Telegram
+async function descontar(env, ped) {
+  if (!env.PEDIDOS || await env.PEDIDOS.get('v:' + ped.folio)) return '';
+  const d = await datosTienda(), P = new Map((d.productos || []).map(p => [p.id, p])), items = leerHash(ped.hash).items, v = [], sin = [];
+  for (const x of items) {
+    const z = piezaDe(P, x);
+    if (z) v.push({ v: await huella(ped.folio + '|' + ped.cobros.map(c => c.id).join() + '|' + v.length), id: z.id, c: z.c, t: z.t, n: 1 });
+    else if ((P.get(x.id) || {}).estado === 'disponible') sin.push(P.get(x.id).nombre + (x.talla ? ' ' + x.talla : ''));
+  }
+  let txt = '';
+  if (v.length) {
+    await apartarPiezas(env, ped.folio, '', porPieza(items, P), true).catch(() => {}); // ya se pagó: se suelta lo apartado
+    const ventas = await guardarVenta(env, ped.folio, { v }), l = porPieza(items, P).map(({ z }) => ({ z, q: quedanDe(ventas, z) }));
+    txt += '\n\n📦 <b>Ya se descontó de tu tienda</b> (no la bajes a mano):\n' + l.map(({ z, q }) => '• ' + h([z.nombre, z.c, z.t].filter(Boolean).join(' · ')) + ': ' + (q > 0 ? (q === 1 ? 'queda 1' : 'quedan ' + q) : 'agotada')).join('\n');
+    const doble = l.filter(({ q }) => q < 0);
+    if (doble.length) txt += '\n\n🚨 <b>Se vendió de más:</b> ' + doble.map(({ z }) => h(z.nombre + ' ' + z.t)).join(', ') + '. Ya no quedaba pieza cuando entró este pago: contacta al cliente.';
+  }
+  if (sin.length) txt += '\n\n⚠️ No pude descontar: ' + h(sin.join(', ')) + '. Bájala a mano.';
+  return txt;
+}
+// cancelar un pedido regresa sus piezas a la tienda; reactivarlo las vuelve a descontar
+async function moverVenta(env, folio, regresa) {
+  const reg = env.PEDIDOS && await env.PEDIDOS.get('v:' + folio, 'json'); if (!reg || !!reg.regreso === regresa) return;
+  const vend = reg.v.filter(x => !x.m), m = (reg.m || 0) + 1;
+  for (const x of vend) reg.v.push({ ...x, v: await huella(x.v + '|' + m), n: regresa ? -1 : 1, m });
+  reg.m = m; reg.regreso = regresa; await guardarVenta(env, folio, reg);
 }
 
 // llamada a Mercado Pago con tu llave
@@ -311,10 +405,11 @@ function resumenTG(ped, its) {
 async function avisarPagos(env, ped, nuevos) {
   const its = prendas(ped, await datosCache().catch(() => null));
   for (const c of nuevos) {
+    const desc = c.tipo === 'resto' || ped.cancelado ? '' : await descontar(env, ped).catch(() => '\n\n⚠️ No pude descontar las piezas de la tienda: bájalas a mano.');
     if (!ped.entrega && c.tipo !== 'resto') ped.entrega = entregaEstimada(its, ped.ent);
     if (!ped.etapa) { ped.etapa = 'pagado'; (ped.historial = ped.historial || []).push({ etapa: 'pagado', fecha: c.pagadoEl || new Date().toISOString() }); }
     await telegram(env, '💳 <b>' + (c.tipo === 'resto' ? 'Pago del resto' : 'Nuevo pedido pagado') + ' · ' + h(ped.folio) + '</b>\n' + (TIPO_TXT[c.tipo] || 'Pago') + ' <b>' + money(c.neto) + '</b> (cobrado ' + money(c.cobro) + ')' +
-      (tarjetaTxt(c) ? ' · ' + h(tarjetaTxt(c)) : '') + '\n' + h(hora(c.pagadoEl)) + '\n\n' + resumenTG(ped, its));
+      (tarjetaTxt(c) ? ' · ' + h(tarjetaTxt(c)) : '') + '\n' + h(hora(c.pagadoEl)) + '\n\n' + resumenTG(ped, its) + desc);
     await correoCliente(env, ped, c.tipo === 'resto' ? 'resto' : 'pago', { cobro: c });
   }
   await guardarPedido(env, ped);
@@ -322,6 +417,7 @@ async function avisarPagos(env, ped, nuevos) {
 // revisión automática: pagos nuevos, pagos que no se terminaron y recordatorios de saldo
 async function revisarTodo(env) {
   if (!env.PEDIDOS || !env.MP_TOKEN) return { revisados: 0 };
+  await emparejarVentas(env).catch(() => {});
   let cursor, n = 0; const cupo = { n: 25 };
   do {
     const r = await env.PEDIDOS.list({ prefix: 'p:', cursor }); cursor = r.list_complete ? null : r.cursor;
@@ -382,6 +478,8 @@ export default {
         else if (url.searchParams.has('tel')) out.noEncontrado = true;
         return json(out, 200, origen);
       }
+      // piezas vendidas con tarjeta: solo prenda, color, talla y un número al azar (nada del cliente ni del pedido)
+      if (url.pathname === '/existencias') return json({ ventas: (await leerVentas(env)).map(({ v, id, c, t, n }) => ({ v, id, c, t, n })) }, 200, origen);
       // ---- tu panel (app Pedidos): todo pide tu clave (secreto PANEL_CLAVE en Cloudflare) ----
       if (url.pathname.startsWith('/pedidos') || url.pathname === '/telegram' || url.pathname === '/revisar') {
         if (!env.PANEL_CLAVE) return json({ error: 'Falta poner tu clave del panel (PANEL_CLAVE) en Cloudflare.' }, 500, origen);
@@ -421,6 +519,7 @@ export default {
         if (b.motivo && !['prueba', 'cancelado', 'devuelto'].includes(b.motivo)) return json({ error: 'Motivo no válido' }, 400, origen);
         if (b.motivo) ped.cancelado = { motivo: b.motivo, fecha: new Date().toISOString() }; else delete ped.cancelado;
         await guardarPedido(env, ped);
+        await moverVenta(env, ped.folio, !!b.motivo);
         return json({ ok: true, pedido: resumen(ped) }, 200, origen);
       }
       // conectar tu Telegram: le escribes cualquier cosa a tu bot y aquí se guarda tu chat
@@ -455,6 +554,11 @@ export default {
           neto = todo ? total : inm + anticipo(+aj.anticipo || 30);
           concepto = (todo ? 'Pedido ' : 'Anticipo del pedido ') + b.folio; tipo = todo ? 'completo' : 'anticipo';
         }
+        // entrega inmediata: que todavía haya piezas, y se apartan mientras paga
+        const quien = String(b.quien || '').slice(0, 40) || b.folio;
+        const rev = b.tipo === 'resto' ? { apartar: [] } : await revisarPiezas(env, ped, new Map((d.productos || []).map(p => [p.id, p])), quien);
+        if (rev.error) return json({ error: rev.error, agotadas: rev.agotadas || [], ocupada: !!rev.ocupada }, 409, origen);
+        await apartarPiezas(env, b.folio, quien, rev.apartar);
         const cobro = conComision(neto);
         const vuelta = TIENDA + '/' + (b.borrador ? 'borrador/' : '') + '?pago=';
         // Checkout Pro con la API de Orders: el cliente ve 2 renglones (su pedido y la comisión de Mercado Pago)
@@ -481,6 +585,7 @@ export default {
           j = await r.json().catch(() => ({}));
           if (r.ok && j.checkout_url) break;
         }
+        if (!r.ok || !j.checkout_url) await apartarPiezas(env, b.folio, quien, rev.apartar, true);
         if (!r.ok || !j.checkout_url) return json({ error: 'Mercado Pago no respondió, intenta otra vez', detalle: j.message || j.errors || '' }, 502, origen);
         // se guarda el pedido (con su link: prendas, dirección, correo, envío) y este cobro, para tu panel y los avisos
         const ahora = new Date().toISOString();
