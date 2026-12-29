@@ -635,6 +635,8 @@ const TIENDA={
   marcas:['YoungLA','Gymshark','DFYNE','Darc Sport','Breathedivinity','Controlled Insanity'],
   // marcas que no se muestran (sus datos siguen en el Catálogo)
   marcasOcultas:['AYBL','Civil Régime'],
+  // marcas donde una prenda sobre pedido también sale si un color tiene M y L (las demás piden 3 tallas)
+  bastaML:['Darc Sport'],
   // marcas que solo llevan algunas pestañas (las demás marcas llevan todas): pedido, disponible, rebaja, preventa, acc
   pestanasMarca:{'Breathedivinity':['disponible','preventa']},
   // orden por marca: primero estos grupos, en este orden (por nombre o colección; lo nuevo entra solo a su grupo)
@@ -819,14 +821,15 @@ function hay(p,c,t){ return p.estado!=='disponible'||(+((c.tallas||{})[t])||0)>0
 /* Regla de tallas mínimas: una prenda sobre pedido solo sale si al menos UN color tiene 3 o más tallas
    disponibles entre XS, S, M, L, XL y 2XL (3XL y 4XL no cuentan). Si ninguno cumple, se esconde completa;
    si la marca resurte (el robot lo actualiza cada 3 horas), vuelve a salir sola.
+   Excepción (dueño, 28-dic-2026): en las marcas de TIENDA.bastaML basta con que un color tenga M y L.
    No aplica a: entrega inmediata (tu stock), accesorios, talla única ni prendas sin tallas de letra (tenis, etc.). */
 const TALLAS_MIN=['XS','S','M','L','XL','2XL'];
 function pocasTallas(p){
   if(p.estado==='disponible'||esAcc(p)) return false;
-  let conLetras=false;
+  let conLetras=false; const ml=(TIENDA.bastaML||[]).some(m=>sinAcento(m)===sinAcento(p.marca));
   for(const c of p.colores||[]){ if(sinTalla(p,c)) return false;
     const s=new Set(); Object.keys(c.tallas||{}).forEach(t=>{ String(t).toUpperCase().replace(/\s+/g,'').split('/').forEach(x=>{ x=x==='XXL'?'2XL':x; if(TALLAS_MIN.includes(x)) s.add(x); if(/^(XS|S|M|L|XL|XXL|\dXL)$/.test(x)) conLetras=true; }); });
-    if(s.size>=3) return false; }
+    if(s.size>=3||(ml&&s.has('M')&&s.has('L'))) return false; }
   return conLetras;
 }
 function tallasConStock(p){ const s=new Set(); (p.colores||[]).forEach(c=>Object.keys(c.tallas||{}).forEach(t=>{ if(hay(p,c,t)) s.add(t); })); return s; }
